@@ -34,6 +34,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.setWindowFlags(WIN_WINDOW | WIN_FRAMELESS | WIN_MIN_BTN | WIN_MAX_BTN)
         self.resize(1180, 720)
         self.setMinimumSize(960, 620)
+        self._apply_win11_rounded_corners()
 
         self._nav_buttons = {}
         self._page_indices = {}
@@ -205,6 +206,24 @@ class MainWindow(QtWidgets.QMainWindow):
             },
             size=14,
         )
+
+    def _apply_win11_rounded_corners(self):
+        """Win11 无边框窗口启用系统原生圆角与投影（DWMWA_WINDOW_CORNER_PREFERENCE=33）。"""
+        from yaokit.paths import IS_WINDOWS
+        if not IS_WINDOWS:
+            return
+        try:
+            import ctypes
+            hwnd = int(self.winId())
+            if not hwnd:
+                return
+            dwmapi = ctypes.windll.dwmapi
+            # 33 = DWMWA_WINDOW_CORNER_PREFERENCE, 2 = DWMWCP_ROUND
+            pref = ctypes.c_int(2)
+            dwmapi.DwmSetWindowAttribute(
+                ctypes.c_void_p(hwnd), 33, ctypes.byref(pref), ctypes.sizeof(pref))
+        except Exception:
+            pass
 
     def closeEvent(self, event):
         try:

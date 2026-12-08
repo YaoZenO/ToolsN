@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
-"""本地全文检索页：1:1 还原「空态 Hero + 双行卡片结果列表 + 贴边预览区」视觉。"""
+"""本地全文检索页：1:1 像素级还原纸感档案视觉（Hero 空态 + 跨栏结果态 + 自定义卡片委托）。"""
 import html
+import os
 import threading
+import time
 from pathlib import Path
 
 from yaokit.core.store import open_path, reveal_path
@@ -21,6 +23,90 @@ def _fmt_size(size_bytes):
     if size_bytes < 1024 * 1024:
         return "%.1f KB" % (size_bytes / 1024.0)
     return "%.1f MB" % (size_bytes / (1024.0 * 1024.0))
+
+
+def _compact_parent(path_str):
+    p = Path(path_str).parent
+    parts = [x for x in p.parts if x not in ("\\", "/")]
+    if len(parts) >= 2:
+        return "%s / %s" % (parts[-2], parts[-1])
+    return p.name or str(p)
+
+
+class FolderRowDelegate(QtWidgets.QStyledItemDelegate):
+    """左侧索引文件夹双行卡片项：蓝条指示器 + 文件夹图标 + 目录名/路径 + 右侧篇数胶囊。"""
+
+    def __init__(self, get_mode, parent=None):
+        super(FolderRowDelegate, self).__init__(parent)
+        self._get_mode = get_mode
+
+    def sizeHint(self, option, index):
+        return QtCore.QSize(option.rect.width(), 54)
+
+    def paint(self, painter, option, index):
+        data = index.data(USER_ROLE)
+        if not isinstance(data, dict):
+            return
+        pal = get_palette(self._get_mode())
+        rect = option.rect.adjusted(2, 2, -2, -2)
+        painter.save()
+        painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+
+        selected = bool(option.state & QtWidgets.QStyle.State_Selected)
+        hovered = bool(option.state & QtWidgets.QStyle.State_MouseOver)
+        if selected:
+            painter.setPen(QtCore.Qt.NoPen)
+            painter.setBrush(QtGui.QColor(pal["select"]))
+            painter.drawRoundedRect(rect, 10, 10)
+            # 左侧 3px 靛蓝指示条
+            painter.setBrush(QtGui.QColor(pal["accent"]))
+            painter.drawRoundedRect(rect.left() + 2, rect.top() + 8, 3, rect.height() - 16, 1.5, 1.5)
+        elif hovered:
+            painter.setPen(QtCore.Qt.NoPen)
+            painter.setBrush(QtGui.QColor(pal["hover"]))
+            painter.drawRoundedRect(rect, 10, 10)
+
+        # 文件夹图标
+        icon_color = pal["accent"] if selected else pal["muted"]
+        pm = tinted_icon("folder", 16, icon_color).pixmap(16, 16)
+        painter.drawPixmap(rect.left() + 14, rect.center().y() - 8, pm)
+
+        # 右侧篇数胶囊
+        cnt_str = str(data.get("count", 0))
+        f_cnt = QtGui.QFont(option.font)
+        f_cnt.setPixelSize(11)
+        fm_cnt = QtGui.QFontMetrics(f_cnt)
+        pill_w = max(28, fm_cnt.horizontalAdvance(cnt_str) + 12)
+        pill_rect = QtCore.QRect(rect.right() - pill_w - 8, rect.top() + 12, pill_w, 20)
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(QtGui.QColor(pal["card"] if selected else pal["seg_bg"]))
+        painter.drawRoundedRect(pill_rect, 8, 8)
+        painter.setFont(f_cnt)
+        painter.setPen(QtGui.QColor(pal["muted"]))
+        painter.drawText(pill_rect, ALIGN_CENTER, cnt_str)
+
+        # 中间两行文字
+        left_x = rect.left() + 38
+        avail_w = max(40, pill_rect.left() - left_x - 8)
+        f_name = QtGui.QFont(option.font)
+        f_name.setPixelSize(13)
+        f_name.setBold(True)
+        fm_name = QtGui.QFontMetrics(f_name)
+        name_txt = fm_name.elidedText(data.get("name", ""), ELIDE_MIDDLE, avail_w)
+        painter.setFont(f_name)
+        painter.setPen(QtGui.QColor(pal["text"]))
+        painter.drawText(QtCore.QRect(left_x, rect.top() + 7, avail_w, 19),
+                         ALIGN_LEFT | ALIGN_VCENTER, name_txt)
+
+        f_sub = QtGui.QFont(option.font)
+        f_sub.setPixelSize(11)
+        fm_sub = QtGui.QFontMetrics(f_sub)
+        sub_txt = fm_sub.elidedText(data.get("path", ""), ELIDE_MIDDLE, avail_w)
+        painter.setFont(f_sub)
+        painter.setPen(QtGui.QColor(pal["faint"]))
+        painter.drawText(QtCore.QRect(left_x, rect.top() + 27, avail_w, 16),
+                         ALIGN_LEFT | ALIGN_VCENTER, sub_txt)
+        painter.restore()
 
 
 class ResultListModel(QtCore.QAbstractListModel):
@@ -55,7 +141,7 @@ class ResultListModel(QtCore.QAbstractListModel):
 
 
 class ResultRowDelegate(QtWidgets.QStyledItemDelegate):
-    """双行柔和卡片风格结果项（无表头、左彩色徽章、主名+右路径、次行正文片段）。"""
+    """双行结果卡片：选中左蓝条 + 类型徽章 + 主名/两级父路径 + 行内暖黄关键词高亮。"""
 
     def __init__(self, get_mode, parent=None):
         super(ResultRowDelegate, self).__init__(parent)
@@ -69,7 +155,7 @@ class ResultRowDelegate(QtWidgets.QStyledItemDelegate):
         if not item:
             return
         pal = get_palette(self._get_mode())
-        rect = option.rect.adjusted(6, 2, -6, -2)
+        rect = option.rect.adjusted(10, 2, -10, -2)
         painter.save()
         painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
 
@@ -79,22 +165,24 @@ class ResultRowDelegate(QtWidgets.QStyledItemDelegate):
             painter.setPen(QtCore.Qt.NoPen)
             painter.setBrush(QtGui.QColor(pal["select"]))
             painter.drawRoundedRect(rect, 10, 10)
+            painter.setBrush(QtGui.QColor(pal["accent"]))
+            painter.drawRoundedRect(rect.left() + 2, rect.top() + 8, 3, rect.height() - 16, 1.5, 1.5)
         elif hovered:
             painter.setPen(QtCore.Qt.NoPen)
             painter.setBrush(QtGui.QColor(pal["hover"]))
             painter.drawRoundedRect(rect, 10, 10)
 
-        # 左侧圆角类型徽章（文件夹 / MD / TXT）
+        # 类型徽章
         is_dir = bool(item.get("is_dir"))
         ext = (item.get("ext") or "").lstrip(".").upper()
         if is_dir:
             bg_c, fg_c, tag = pal["folder_soft"], pal["folder_color"], u"目录"
-        elif ext in ("MD", "DOC", "DOCX", "PDF"):
+        elif ext in ("MD", "DOC", "DOCX", "PDF", "TSX", "TS"):
             bg_c, fg_c, tag = pal["md_soft"], pal["md_color"], ext or u"文"
         else:
             bg_c, fg_c, tag = pal["txt_soft"], pal["txt_color"], ext or u"文"
 
-        badge_rect = QtCore.QRect(rect.left() + 10, rect.top() + 11, 32, 32)
+        badge_rect = QtCore.QRect(rect.left() + 12, rect.top() + 11, 32, 32)
         painter.setPen(QtCore.Qt.NoPen)
         painter.setBrush(QtGui.QColor(bg_c))
         painter.drawRoundedRect(badge_rect, 8, 8)
@@ -109,12 +197,11 @@ class ResultRowDelegate(QtWidgets.QStyledItemDelegate):
             painter.setPen(QtGui.QColor(fg_c))
             painter.drawText(badge_rect, ALIGN_CENTER, tag[:4])
 
-        # 第一行：左侧加粗文件名 + 右侧淡灰父路径
         text_left = badge_rect.right() + 12
         text_right = rect.right() - 12
         avail_w = max(60, text_right - text_left)
 
-        parent_txt = Path(item["path"]).parent.name or str(Path(item["path"]).parent)
+        parent_txt = _compact_parent(item["path"])
         f_muted = QtGui.QFont(option.font)
         f_muted.setPixelSize(12)
         fm_muted = QtGui.QFontMetrics(f_muted)
@@ -136,14 +223,43 @@ class ResultRowDelegate(QtWidgets.QStyledItemDelegate):
         painter.setPen(QtGui.QColor(pal["faint"]))
         painter.drawText(row1, ALIGN_RIGHT | ALIGN_VCENTER, parent_elided)
 
-        # 第二行：正文命中片段
-        snip = (item.get("snippet") or item["path"]).replace("[[", u"【").replace("]]", u"】")
-        snip = " ".join(snip.split())
-        snip_elided = fm_muted.elidedText(snip, ELIDE_MIDDLE, avail_w)
-        row2 = QtCore.QRect(text_left, rect.top() + 30, avail_w, 18)
-        painter.setPen(QtGui.QColor(pal["muted"]))
-        painter.drawText(row2, ALIGN_LEFT | ALIGN_VCENTER, snip_elided)
+        # 第二行：行内暖黄底高亮命中关键词
+        raw_snip = " ".join((item.get("snippet") or item["path"]).split())
+        self._draw_highlighted_snippet(
+            painter, raw_snip, f_muted, fm_muted,
+            text_left, rect.top() + 30, avail_w, 18, pal)
         painter.restore()
+
+    def _draw_highlighted_snippet(self, painter, text, font, fm, x, y, max_w, h, pal):
+        painter.setFont(font)
+        cursor_x = x
+        limit_x = x + max_w
+        parts = text.split("[[")
+        for idx, part in enumerate(parts):
+            if idx == 0:
+                segs = [(part, False)]
+            else:
+                if "]]" in part:
+                    hl, rest = part.split("]]", 1)
+                    segs = [(hl, True), (rest, False)]
+                else:
+                    segs = [(part, False)]
+            for seg_text, is_hl in segs:
+                if not seg_text or cursor_x >= limit_x:
+                    continue
+                rem = limit_x - cursor_x
+                draw_txt = fm.elidedText(seg_text, ELIDE_MIDDLE, rem) if fm.horizontalAdvance(seg_text) > rem else seg_text
+                tw = fm.horizontalAdvance(draw_txt)
+                if is_hl:
+                    painter.setPen(QtCore.Qt.NoPen)
+                    painter.setBrush(QtGui.QColor(pal["hl_bg"]))
+                    painter.drawRoundedRect(cursor_x - 1, y + 1, tw + 2, h - 2, 3, 3)
+                    painter.setPen(QtGui.QColor(pal["hl_fg"]))
+                else:
+                    painter.setPen(QtGui.QColor(pal["muted"]))
+                painter.drawText(QtCore.QRect(cursor_x, y, tw + 4, h),
+                                 ALIGN_LEFT | ALIGN_VCENTER, draw_txt)
+                cursor_x += tw
 
 
 class _SearchInputBox(QtWidgets.QFrame):
@@ -152,10 +268,10 @@ class _SearchInputBox(QtWidgets.QFrame):
     submitted = Signal()
     text_changed = Signal(str)
 
-    def __init__(self, placeholder, show_kbd=True, parent=None):
+    def __init__(self, placeholder, height=44, parent=None):
         super(_SearchInputBox, self).__init__(parent)
         self.setObjectName("SearchBox")
-        self.setFixedHeight(44 if show_kbd else 40)
+        self.setFixedHeight(height)
         lay = QtWidgets.QHBoxLayout(self)
         lay.setContentsMargins(14, 0, 10, 0)
         lay.setSpacing(10)
@@ -169,12 +285,12 @@ class _SearchInputBox(QtWidgets.QFrame):
         self.edit.textChanged.connect(self.text_changed.emit)
         self.edit.installEventFilter(self)
 
+        kbd = QtWidgets.QLabel("Ctrl F", self)
+        kbd.setObjectName("KbdHint")
+
         lay.addWidget(self.icon_lbl)
         lay.addWidget(self.edit, 1)
-        if show_kbd:
-            kbd = QtWidgets.QLabel("Ctrl F", self)
-            kbd.setObjectName("KbdHint")
-            lay.addWidget(kbd)
+        lay.addWidget(kbd)
 
     def eventFilter(self, obj, event):
         if obj is self.edit:
@@ -195,7 +311,7 @@ class _SearchInputBox(QtWidgets.QFrame):
 
 
 class SearchPage(QtWidgets.QWidget):
-    """文件检索页（空态 Hero + 结果态双态切换）。"""
+    """文件检索页（空态 Hero + 结果态跨栏顶栏）。"""
 
     status_changed = Signal(str)
     busy_changed = Signal(bool)
@@ -205,6 +321,7 @@ class SearchPage(QtWidgets.QWidget):
         super(SearchPage, self).__init__(parent)
         self.store = store
         self._all_results = []
+        self._last_ms = 0
         self._filter = "all"
         self._busy = False
         self._recent = list(load_settings().get("recent") or [])[:6]
@@ -214,15 +331,41 @@ class SearchPage(QtWidgets.QWidget):
         self.refresh_folders()
 
     def _build(self):
-        outer = QtWidgets.QHBoxLayout(self)
-        outer.setContentsMargins(28, 16, 28, 20)
-        outer.setSpacing(20)
+        root = QtWidgets.QVBoxLayout(self)
+        root.setContentsMargins(28, 12, 28, 20)
+        root.setSpacing(14)
 
-        # ---- 左侧：索引文件夹大白卡 ----
+        # ---- 结果态跨栏顶栏（空态隐藏，结果态显示，横跨左右两栏上方） ----
+        self.top_header = QtWidgets.QWidget(self)
+        th_lay = QtWidgets.QVBoxLayout(self.top_header)
+        th_lay.setContentsMargins(0, 0, 0, 0)
+        th_lay.setSpacing(10)
+
+        h_row = QtWidgets.QHBoxLayout()
+        t = QtWidgets.QLabel(u"文件检索", self.top_header)
+        t.setObjectName("PageTitle")
+        self.summary_lbl = QtWidgets.QLabel("", self.top_header)
+        self.summary_lbl.setObjectName("Muted")
+        h_row.addWidget(t)
+        h_row.addStretch(1)
+        h_row.addWidget(self.summary_lbl)
+        th_lay.addLayout(h_row)
+
+        self.top_box = _SearchInputBox(u"搜索文件名、文件夹名或正文", height=42, parent=self.top_header)
+        self.top_box.submitted.connect(self.run_search)
+        self.top_box.text_changed.connect(self._on_top_changed)
+        th_lay.addWidget(self.top_box)
+        self.top_header.setVisible(False)
+        root.addWidget(self.top_header)
+
+        # ---- 主工作区：左侧文件夹卡 + 右侧双态 ----
+        body = QtWidgets.QHBoxLayout()
+        body.setSpacing(18)
+
         left_card = Card(self)
         left_card.setFixedWidth(244)
         l_lay = QtWidgets.QVBoxLayout(left_card)
-        l_lay.setContentsMargins(16, 16, 16, 16)
+        l_lay.setContentsMargins(14, 16, 14, 16)
         l_lay.setSpacing(10)
 
         lf_top = QtWidgets.QHBoxLayout()
@@ -243,7 +386,9 @@ class SearchPage(QtWidgets.QWidget):
         l_lay.addLayout(lf_top)
 
         self.folder_list = QtWidgets.QListWidget(left_card)
-        self.folder_list.setSpacing(4)
+        self.folder_list.setItemDelegate(FolderRowDelegate(lambda: self._mode, self.folder_list))
+        self.folder_list.setMouseTracking(True)
+        self.folder_list.setSpacing(2)
         l_lay.addWidget(self.folder_list, 1)
 
         self.empty_folder_hint = QtWidgets.QLabel(
@@ -263,7 +408,7 @@ class SearchPage(QtWidgets.QWidget):
         l_lay.addLayout(size_row)
 
         lf_btns = QtWidgets.QHBoxLayout()
-        lf_btns.setSpacing(8)
+        lf_btns.setSpacing(6)
         self.btn_reindex = QtWidgets.QPushButton(u"更新索引", left_card)
         self.btn_reindex.setObjectName("SecondaryBtn")
         self.btn_reindex.setCursor(CURSOR_HAND)
@@ -276,19 +421,20 @@ class SearchPage(QtWidgets.QWidget):
         lf_btns.addWidget(self.btn_reindex, 1)
         lf_btns.addWidget(self.btn_more)
         l_lay.addLayout(lf_btns)
-        outer.addWidget(left_card)
+        body.addWidget(left_card)
 
-        # ---- 右侧：双态堆栈（0 = Hero 空态，1 = 结果态） ----
         self.right_stack = QtWidgets.QStackedWidget(self)
         self.right_stack.addWidget(self._build_hero_pane())
         self.right_stack.addWidget(self._build_results_pane())
-        outer.addWidget(self.right_stack, 1)
+        body.addWidget(self.right_stack, 1)
+
+        root.addLayout(body, 1)
 
     def _build_hero_pane(self):
         pane = QtWidgets.QWidget(self)
         lay = QtWidgets.QVBoxLayout(pane)
-        lay.setContentsMargins(24, 0, 24, 0)
-        lay.setSpacing(14)
+        lay.setContentsMargins(20, 0, 20, 0)
+        lay.setSpacing(12)
         lay.addStretch(3)
 
         title = QtWidgets.QLabel(u"搜索你的本地文件", pane)
@@ -299,19 +445,24 @@ class SearchPage(QtWidgets.QWidget):
         sub.setAlignment(ALIGN_CENTER)
         lay.addWidget(title)
         lay.addWidget(sub)
-        lay.addSpacing(8)
+        lay.addSpacing(10)
 
         box_row = QtWidgets.QHBoxLayout()
         box_row.addStretch(1)
-        self.hero_box = _SearchInputBox(u"搜索文件、文件夹或正文", show_kbd=True, parent=pane)
-        self.hero_box.setFixedWidth(520)
+        self.hero_box = _SearchInputBox(u"搜索文件、文件夹或正文", height=46, parent=pane)
+        self.hero_box.setFixedWidth(500)
         self.hero_box.submitted.connect(self.run_search)
         self.hero_box.text_changed.connect(self._on_hero_changed)
         box_row.addWidget(self.hero_box)
         box_row.addStretch(1)
         lay.addLayout(box_row)
 
-        # 「试试 合同 预算 报销」
+        # 最近搜索条（在「试试」上方，带 × 删除与右侧「清空」）
+        self.recent_row = QtWidgets.QHBoxLayout()
+        self.recent_row.setSpacing(6)
+        lay.addLayout(self.recent_row)
+        self._render_recent()
+
         try_row = QtWidgets.QHBoxLayout()
         try_row.setSpacing(10)
         try_row.addStretch(1)
@@ -327,12 +478,6 @@ class SearchPage(QtWidgets.QWidget):
         try_row.addStretch(1)
         lay.addLayout(try_row)
 
-        # 最近搜索标签
-        self.recent_row = QtWidgets.QHBoxLayout()
-        self.recent_row.setSpacing(6)
-        lay.addLayout(self.recent_row)
-        self._render_recent()
-
         self.hero_stats = QtWidgets.QLabel("", pane)
         self.hero_stats.setObjectName("Faint")
         self.hero_stats.setAlignment(ALIGN_CENTER)
@@ -342,31 +487,10 @@ class SearchPage(QtWidgets.QWidget):
         return pane
 
     def _build_results_pane(self):
-        pane = QtWidgets.QWidget(self)
-        lay = QtWidgets.QVBoxLayout(pane)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(12)
-
-        head = QtWidgets.QHBoxLayout()
-        t = QtWidgets.QLabel(u"文件检索", pane)
-        t.setObjectName("PageTitle")
-        self.summary_lbl = QtWidgets.QLabel("", pane)
-        self.summary_lbl.setObjectName("Muted")
-        head.addWidget(t)
-        head.addStretch(1)
-        head.addWidget(self.summary_lbl)
-        lay.addLayout(head)
-
-        self.top_box = _SearchInputBox(u"搜索文件名、文件夹名或正文", show_kbd=True, parent=pane)
-        self.top_box.submitted.connect(self.run_search)
-        self.top_box.text_changed.connect(self._on_top_changed)
-        lay.addWidget(self.top_box)
-
-        # 单张结果+预览融合大白卡
-        card = Card(pane)
+        card = Card(self)
         c_lay = QtWidgets.QVBoxLayout(card)
         c_lay.setContentsMargins(0, 12, 0, 0)
-        c_lay.setSpacing(8)
+        c_lay.setSpacing(6)
 
         rc_top = QtWidgets.QHBoxLayout()
         rc_top.setContentsMargins(16, 0, 16, 0)
@@ -396,7 +520,7 @@ class SearchPage(QtWidgets.QWidget):
         self.list_view.selectionModel().currentRowChanged.connect(self._on_row_selected)
         c_lay.addWidget(self.list_view, 1)
 
-        # 卡片底部贴边预览区
+        # 底部贴边预览区
         pv_box = QtWidgets.QFrame(card)
         pv_box.setObjectName("PreviewBox")
         pv_lay = QtWidgets.QVBoxLayout(pv_box)
@@ -423,14 +547,27 @@ class SearchPage(QtWidgets.QWidget):
         pv_top.addWidget(self.btn_copy)
         pv_lay.addLayout(pv_top)
 
+        # 元信息小胶囊（扩展名 / 大小 / 日期）
+        meta_row = QtWidgets.QHBoxLayout()
+        meta_row.setSpacing(6)
+        self.pv_ext = QtWidgets.QLabel("", pv_box)
+        self.pv_ext.setObjectName("MetaPill")
+        self.pv_size = QtWidgets.QLabel("", pv_box)
+        self.pv_size.setObjectName("MetaPill")
+        self.pv_date = QtWidgets.QLabel("", pv_box)
+        self.pv_date.setObjectName("MetaPill")
+        for w in (self.pv_ext, self.pv_size, self.pv_date):
+            w.setVisible(False)
+            meta_row.addWidget(w)
+        meta_row.addStretch(1)
+        pv_lay.addLayout(meta_row)
+
         self.pv_text = QtWidgets.QTextEdit(pv_box)
         self.pv_text.setReadOnly(True)
-        self.pv_text.setFixedHeight(64)
+        self.pv_text.setFixedHeight(52)
         pv_lay.addWidget(self.pv_text)
         c_lay.addWidget(pv_box)
-
-        lay.addWidget(card, 1)
-        return pane
+        return card
 
     @property
     def search_input(self):
@@ -443,6 +580,7 @@ class SearchPage(QtWidgets.QWidget):
         self.btn_more.setIcon(tinted_icon("dots", 15, pal["muted"]))
         self.hero_box.apply_mode(mode)
         self.top_box.apply_mode(mode)
+        self.folder_list.viewport().update()
         self.list_view.viewport().update()
 
     def focus_search(self):
@@ -457,9 +595,12 @@ class SearchPage(QtWidgets.QWidget):
         self._syncing = False
         self._all_results = []
         self.model.set_rows([])
+        self.top_header.setVisible(False)
         self.right_stack.setCurrentIndex(0)
         self.pv_title.setText(u"预览")
         self.pv_path.setText("")
+        for w in (self.pv_ext, self.pv_size, self.pv_date):
+            w.setVisible(False)
         self.pv_text.clear()
 
     def refresh_folders(self):
@@ -471,17 +612,19 @@ class SearchPage(QtWidgets.QWidget):
         for f in folders:
             name = Path(f["path"]).name or f["path"]
             cnt = f.get("count", f.get("documents", 0))
-            item = QtWidgets.QListWidgetItem(u"  %s    %d" % (name, cnt))
-            item.setData(USER_ROLE, f["path"])
+            item = QtWidgets.QListWidgetItem()
+            item.setData(USER_ROLE, {"name": name, "path": f["path"], "count": cnt})
             item.setToolTip(f["path"])
             self.folder_list.addItem(item)
+        if self.folder_list.count() > 0:
+            self.folder_list.setCurrentRow(0)
         st = self.store.stats()
         sz = _fmt_size(st["db_bytes"])
         self.db_size_lbl.setText(sz)
         self.hero_stats.setText(
             u"已索引 %d 篇文档 · %d 个文件夹 · %s" % (st["documents"], st["directories"], sz))
         self.summary_lbl.setText(
-            u"%d 篇文档 · %d 文件夹 · %s" % (st["documents"], st["directories"], sz))
+            u"%d 文档    %d 文件夹    %s" % (st["documents"], st["directories"], sz))
 
     def _render_recent(self):
         while self.recent_row.count():
@@ -495,12 +638,22 @@ class SearchPage(QtWidgets.QWidget):
         lbl.setObjectName("Faint")
         self.recent_row.addWidget(lbl)
         for q in self._recent:
-            btn = QtWidgets.QPushButton(q, self)
+            btn = QtWidgets.QPushButton(u"%s  ×" % q, self)
             btn.setObjectName("ChipBtn")
             btn.setCursor(CURSOR_HAND)
             btn.clicked.connect(lambda checked=False, kw=q: self._use_keyword(kw))
             self.recent_row.addWidget(btn)
+        clr = QtWidgets.QPushButton(u"清空", self)
+        clr.setObjectName("LinkBtn")
+        clr.setCursor(CURSOR_HAND)
+        clr.clicked.connect(self._clear_recent)
+        self.recent_row.addWidget(clr)
         self.recent_row.addStretch(1)
+
+    def _clear_recent(self):
+        self._recent = []
+        save_setting("recent", [])
+        self._render_recent()
 
     def _use_keyword(self, kw):
         self._syncing = True
@@ -542,7 +695,10 @@ class SearchPage(QtWidgets.QWidget):
             self._recent = [q] + [x for x in self._recent if x != q][:5]
             save_setting("recent", self._recent)
             self._render_recent()
+        t0 = time.perf_counter()
         self._all_results = self.store.search(q, limit=200)
+        self._last_ms = max(1, int(round((time.perf_counter() - t0) * 1000)))
+        self.top_header.setVisible(True)
         self.right_stack.setCurrentIndex(1)
         self._apply_filter()
 
@@ -553,7 +709,7 @@ class SearchPage(QtWidgets.QWidget):
         elif self._filter == "dir":
             rows = [r for r in rows if r.get("is_dir")]
         self.model.set_rows(rows)
-        self.result_count.setText(u"%d 条" % len(rows))
+        self.result_count.setText(u"%d 条 · %d 毫秒" % (len(rows), self._last_ms))
         if rows:
             idx = self.model.index(0, 0)
             self.list_view.setCurrentIndex(idx)
@@ -567,11 +723,27 @@ class SearchPage(QtWidgets.QWidget):
 
     def _show_preview(self, item):
         pal = get_palette(self._mode)
-        self.pv_title.setText(Path(item["path"]).name)
-        self.pv_path.setText(str(Path(item["path"]).parent))
+        p = Path(item["path"])
+        self.pv_title.setText(p.name)
+        self.pv_path.setText(_compact_parent(item["path"]))
+
+        # 元信息小胶囊
+        ext = u"文件夹" if item.get("is_dir") else ((item.get("ext") or "").lstrip(".").upper() or u"文件")
+        self.pv_ext.setText(ext)
+        self.pv_ext.setVisible(True)
+        try:
+            st = os.stat(item["path"])
+            self.pv_size.setText(_fmt_size(st.st_size))
+            self.pv_size.setVisible(not item.get("is_dir"))
+            self.pv_date.setText(time.strftime("%Y-%m-%d", time.localtime(st.st_mtime)))
+            self.pv_date.setVisible(True)
+        except Exception:
+            self.pv_size.setVisible(False)
+            self.pv_date.setVisible(False)
+
         snip = html.escape(item.get("snippet") or item["path"])
         snip = snip.replace(
-            "[[", '<span style="background:%s;color:%s;font-weight:600;">' % (pal["hl_bg"], pal["hl_fg"]))
+            "[[", '<span style="background:%s;color:%s;font-weight:600;padding:0 2px;">' % (pal["hl_bg"], pal["hl_fg"]))
         snip = snip.replace("]]", "</span>")
         self.pv_text.setHtml('<div style="line-height:1.5;">%s</div>' % snip)
 
@@ -633,8 +805,11 @@ class SearchPage(QtWidgets.QWidget):
         if self._busy:
             return
         item = self.folder_list.currentItem()
-        targets = ([item.data(USER_ROLE)] if item is not None
-                   else [f["path"] for f in self.store.list_folders()])
+        if item is not None:
+            data = item.data(USER_ROLE)
+            targets = [data["path"]] if isinstance(data, dict) else []
+        else:
+            targets = [f["path"] for f in self.store.list_folders()]
         if targets:
             self._start_index(targets)
 
@@ -644,9 +819,11 @@ class SearchPage(QtWidgets.QWidget):
         item = self.folder_list.currentItem()
         if item is None:
             return
-        self.store.remove_folder(item.data(USER_ROLE))
-        self.refresh_folders()
-        self.index_updated.emit()
+        data = item.data(USER_ROLE)
+        if isinstance(data, dict):
+            self.store.remove_folder(data["path"])
+            self.refresh_folders()
+            self.index_updated.emit()
 
     def _set_busy(self, busy):
         self._busy = busy

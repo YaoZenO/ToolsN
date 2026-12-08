@@ -106,6 +106,7 @@ class AppearancePage(QtWidgets.QWidget):
         self.hint.setObjectName("Muted")
         self.seg_system = SegmentedControl(
             (("light", u"浅色"), ("dark", u"深色")), "light", self.card)
+        self.seg_system.setFixedWidth(124)
         self.seg_system.changed.connect(self._on_pick)
         self.state_label = QtWidgets.QLabel(u"当前：浅色", self.card)
         self.state_label.setObjectName("Muted")

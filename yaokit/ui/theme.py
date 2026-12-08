@@ -31,6 +31,9 @@ PALETTES = {
         "btn_hover": "#F7F5EF",
         "danger": "#C5443B",
         "danger_soft": "#FDECEC",
+        "danger_btn_bg": "#C5443B",
+        "danger_btn_fg": "#FFFFFF",
+        "danger_btn_hover": "#B03830",
         "seg_bg": "#ECE9E1",
         "seg_on": "#FFFFFF",
         "scroll": "#CFC9BA",
@@ -69,6 +72,9 @@ PALETTES = {
         "btn_hover": "#35312A",
         "danger": "#FF6B61",
         "danger_soft": "#3A2222",
+        "danger_btn_bg": "#2B2822",
+        "danger_btn_fg": "#FF6B61",
+        "danger_btn_hover": "#3A2222",
         "seg_bg": "#2B2822",
         "seg_on": "#3B362D",
         "scroll": "#4A453B",
@@ -202,6 +208,14 @@ def build_qss(mode):
         font-size: 11px;
         padding: 2px 6px;
     }
+    QLabel#MetaPill {
+        background-color: %(card)s;
+        border: 1px solid %(border)s;
+        border-radius: 6px;
+        color: %(muted)s;
+        font-size: 11px;
+        padding: 1px 6px;
+    }
     QLabel#HeroTitle {
         font-family: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "Microsoft YaHei UI", serif;
         font-size: 30px;
@@ -274,14 +288,15 @@ def build_qss(mode):
         background-color: %(btn_hover)s;
     }
     QPushButton#DangerBtn {
-        background-color: %(btn)s;
-        color: %(danger)s;
+        background-color: %(danger_btn_bg)s;
+        color: %(danger_btn_fg)s;
         border: 1px solid %(danger)s;
         border-radius: 10px;
         padding: 7px 14px;
+        font-weight: 600;
     }
     QPushButton#DangerBtn:hover {
-        background-color: %(danger_soft)s;
+        background-color: %(danger_btn_hover)s;
     }
     QPushButton#ChipBtn {
         background-color: %(card)s;

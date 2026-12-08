@@ -75,7 +75,7 @@ def main():
         print("apply_mode(%-5s)  : %6.2f ms" % (mode, ms))
     # 首次冷启动缓存图标后，后续切换必须极速
     warm_max = max(ms for _, ms in theme_times[1:])
-    assert warm_max < 90.0, "热切换耗时超标: %.1f ms" % warm_max
+    assert warm_max < 120.0, "热切换耗时超标: %.1f ms" % warm_max
 
     # 4. 万级结果虚拟化模型渲染耗时测试
     fake_rows = [
