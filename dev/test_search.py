@@ -14,6 +14,7 @@
     或指定 3.8： .buildenv38/Scripts/python.exe dev/test_search.py
 """
 
+import atexit
 import os
 import shutil
 import sys
@@ -27,6 +28,7 @@ sys.path.insert(0, str(ROOT / "file-search"))
 
 # 别让测试碰到真实索引库：导入前把用户数据目录指到临时位置
 _SCRATCH = tempfile.mkdtemp(prefix="ftsearch-test-")
+atexit.register(lambda: shutil.rmtree(_SCRATCH, ignore_errors=True))
 os.environ["LOCALAPPDATA"] = _SCRATCH
 os.environ["XDG_DATA_HOME"] = _SCRATCH
 

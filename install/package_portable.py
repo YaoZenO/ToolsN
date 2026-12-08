@@ -33,6 +33,15 @@ STAGE_ROOT = ROOT / "_dist_stage"
 
 REQUIRED_LIBS = ("pypdf", "olefile", "xlrd")
 
+
+def _default_version():
+    vf = ROOT / "VERSION"
+    if vf.is_file():
+        text = vf.read_text(encoding="utf-8").strip()
+        if text:
+            return text
+    return "0.1.1"
+
 README = u"""YaoKit 便携绿色版 使用说明
 ========================================
 
@@ -253,7 +262,7 @@ def main():
     parser.add_argument("--dist", required=True, help="PyInstaller 产物目录")
     parser.add_argument("--variant", required=True,
                         choices=("win10-11", "win7"), help="目标平台")
-    parser.add_argument("--version", default="0.1.1", help="版本号")
+    parser.add_argument("--version", default=_default_version(), help="版本号")
     parser.add_argument("--outdir", default=str(ROOT / "release"))
     parser.add_argument("--skip-verify", action="store_true",
                         help="跳过试跑（只建议在无法运行 Windows 程序的机器上用）")

@@ -7,6 +7,7 @@
 而标题栏深浅色本身就是要看的一项。
 """
 import ctypes
+import ctypes.wintypes
 import os
 import struct
 import sys
@@ -68,7 +69,13 @@ def png_rgb(width, height, rgb):
             chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b""))
 
 
-def grab(hwnd, path):
+def grab(hwnd, path, hidden=False):
+    if hidden:
+        # 默认走 PrintWindow：窗口摆到屏幕外，不抢焦点也不盖住用户正在看的东西
+        try:
+            return _grab_printwindow(hwnd, path)
+        except Exception:
+            pass
     rect = ctypes.wintypes.RECT()
     user32.GetWindowRect(hwnd, ctypes.byref(rect))
     # GetWindowRect 含一圈看不见的调整边框（左右下各 7px），照着它抓会在边上
@@ -170,14 +177,20 @@ def _grab_printwindow(hwnd, path):
 def main():
     out_dir = Path(sys.argv[1] if len(sys.argv) > 1 else REPO / "_shots")
     out_dir.mkdir(parents=True, exist_ok=True)
-    size = "1180x760"
+    size = "1180x720"
     if "--size" in sys.argv:
         size = sys.argv[sys.argv.index("--size") + 1]
+    # 默认隐藏截图：窗口放到屏幕外，用 PrintWindow 取图
+    hidden = "--onscreen" not in sys.argv
+    origin = "-2400-2400" if hidden else "+40+40"
 
     # 真机没有可写的隔离配置，就把界面偏好与索引库都指到临时目录，
     # 绝不能落到 %LOCALAPPDATA%\YaoKit 里去动真实数据
+    import atexit
+    import shutil
     import tempfile
     tmp = Path(tempfile.mkdtemp(prefix="wt-shot-"))
+    atexit.register(lambda: shutil.rmtree(str(tmp), ignore_errors=True))
     ftsearch.DATA_DIR = tmp
     ftsearch.SETTINGS_PATH = tmp / "settings.json"
     real_store = ftsearch.Store
@@ -222,13 +235,14 @@ def main():
 
     import tkinter as tk
     root = tk.Tk()
-    root.geometry("%s+40+40" % size)
+    root.geometry("%s%s" % (size, origin))
     win = ftsearch.SearchWindow(root)
     root.update()
     width, height = (int(x) for x in size.split("x"))
-    root.geometry("%dx%d+40+40" % (width, height))
-    root.lift()
-    root.attributes("-topmost", True)
+    root.geometry("%dx%d%s" % (width, height, origin))
+    if not hidden:
+        root.lift()
+        root.attributes("-topmost", True)
     root.update()
     time.sleep(0.4)
 
@@ -254,23 +268,28 @@ def main():
         win.show_page(page, focus=False)
         if page == "search":
             win.placeholder_active = False
-            win.entry.delete(0, "end")
-            win.entry.configure(fg=ftsearch.Theme.TEXT, insertwidth=2)
-            if query:
-                win.entry.insert(0, query)
-            else:
+            for entry in (win.hero_entry, win.top_entry):
+                entry.configure(fg=ftsearch.Theme.TEXT, insertwidth=2)
+                entry.delete(0, "end")
+                if query:
+                    entry.insert(0, query)
+            if not query:
                 # 空态就还原成失焦时的样子，别留一个光秃秃的输入框
-                win.entry.insert(0, win.PLACEHOLDER)
-                win.entry.configure(fg=ftsearch.Theme.FAINT, insertwidth=1)
-                win.placeholder_active = True
+                win._restore_placeholder()
             win._sync_clear_button()
             win.run_search()
             settle(0.6)
-            if query and win.results:
-                win.tree.selection_set("0")
-                win.tree.focus("0")
+            if query and win.visible_results:
+                win._select_result(0)
         settle(0.6)
-        got = grab(hwnd, out_dir / ("%s.png" % name))
+        if not hidden:
+            # 截图之间窗口可能被别的程序抢焦点或最小化，抓之前把窗口摆回来
+            user32.ShowWindow(hwnd, 9)            # SW_RESTORE
+            root.geometry("%s%s" % (size, origin))
+            root.lift()
+            root.attributes("-topmost", True)
+            settle(0.3)
+        got = grab(hwnd, out_dir / ("%s.png" % name), hidden=hidden)
         print("截图 %s %s %d 条结果" % (name, got, len(win.results)))
 
     shoot("win-search-light", "search", "light", u"文档")
@@ -281,6 +300,13 @@ def main():
     shoot("win-theme-light", "theme", "light")
     shoot("win-theme-dark", "theme", "dark")
     shoot("win-settings", "settings", "light")
+
+    win.show_page("search")
+    settle(0.5)
+    win._show_folder_menu()
+    settle(0.4)
+    grab(hwnd, out_dir / "win-menu.png", hidden=hidden)
+    win._close_popup()
 
     root.destroy()
     store.close()

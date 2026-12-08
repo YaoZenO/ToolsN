@@ -14,7 +14,7 @@ baseDir = fso.GetParentFolderName(WScript.ScriptFullName)
 engine = fso.BuildPath(baseDir, "ftsearch.py")
 
 If Not fso.FileExists(engine) Then
-    MsgBox "Engine script is missing:" & vbCrLf & engine, 16, "File Search"
+    MsgBox "Engine script is missing:" & vbCrLf & engine, 16, "YaoKit"
     WScript.Quit 1
 End If
 
@@ -57,7 +57,7 @@ If pyw = "" Then
            "%LOCALAPPDATA%\Programs\Python, the uv cache and PATH." & vbCrLf & vbCrLf & _
            "Install Python 3.8.10 from python.org (the last version that" & vbCrLf & _
            "runs on Windows 7), then start this launcher again." & vbCrLf & vbCrLf & _
-           "Details: docs folder.", 16, "File Search"
+           "Details: docs folder.", 16, "YaoKit"
     WScript.Quit 1
 End If
 

@@ -54,3 +54,6 @@ desktop.ini
 
 # 品牌素材（非本程序资源，避免被 git add -A 顺手带走）
 assets/brand/
+
+# 本地 AI 助手记忆日志
+.workbuddy/

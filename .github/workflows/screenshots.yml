@@ -117,16 +117,16 @@ jobs:
           time.sleep(0.6)
 
           win.placeholder_active = False
-          win.entry.delete(0, "end")
-          win.entry.configure(fg=ftsearch.Theme.TEXT, insertwidth=2)
-          win.entry.insert(0, "预算")
+          for entry in (win.hero_entry, win.top_entry):
+              entry.delete(0, "end")
+              entry.configure(fg=ftsearch.Theme.TEXT, insertwidth=2)
+              entry.insert(0, "预算")
           win._sync_clear_button()
           win.run_search()
           root.update()
           time.sleep(1.2)
-          if win.results:
-              win.tree.selection_set("0")
-              win.tree.focus("0")
+          if win.visible_results:
+              win._select_result(0)
           for _ in range(40):
               root.update()
               time.sleep(0.05)

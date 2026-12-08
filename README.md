@@ -162,8 +162,10 @@ YaoKit/
 python install/package_portable.py --dist dist/YaoKit --variant win10-11
 python install/package_portable.py --dist dist-win7/YaoKit --variant win7
 tools/innosetup/ISCC.exe install/yaokit.iss
-tools/innosetup/ISCC.exe install/yaokit-win7.iss
+tools/innosetup/ISCC.exe /DVariant=win7 install/yaokit.iss
 ```
+
+版本号统一由根目录 `VERSION` 文件管理（`build/version_info.txt` 发版时同步更新）。
 
 `package_portable.py` 会校验组件、内置使用说明与诊断脚本、跑一遍 doctor 与 selftest，
 再把成品 zip 解到临时目录复跑一次；任何一步不过就中止，不会留下半成品包。

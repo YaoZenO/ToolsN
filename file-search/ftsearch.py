@@ -39,7 +39,6 @@ from pathlib import Path
 
 APP_NAME = "YaoKit"
 APP_TITLE = "本地全文检索"
-APP_VERSION = "0.1.1"
 SCHEMA_VERSION = "3"
 
 KIND_FILE = "file"
@@ -49,6 +48,28 @@ IS_WINDOWS = sys.platform.startswith("win")
 IS_MACOS = sys.platform == "darwin"
 
 BASE_DIR = Path(__file__).resolve().parent
+
+
+def _read_app_version():
+    """从仓库根或打包目录的 VERSION 文件读取版本号，兜底 0.1.1。"""
+    candidates = []
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            candidates.append(Path(meipass) / "VERSION")
+        candidates.append(Path(sys.executable).resolve().parent / "VERSION")
+    candidates.extend([BASE_DIR / "VERSION", BASE_DIR.parent / "VERSION"])
+    for path in candidates:
+        try:
+            text = path.read_text(encoding="utf-8").strip()
+            if text:
+                return text
+        except Exception:
+            pass
+    return "0.1.1"
+
+
+APP_VERSION = _read_app_version()
 
 
 def _writable_dir(path):
@@ -1083,20 +1104,6 @@ def _plain_snippet(body, query, radius=36):
     return "".join(pieces)
 
 
-def _gui_snippet(text, limit=20):
-    """界面用的摘要：把 [[关键词]] 换成【关键词】，并压成一行。
-
-    Treeview 不支持富文本，只能靠符号把命中词标出来。命令行保留 [[ ]]
-    方便脚本处理，界面则换成本地更顺眼的【】。表格单元格放不下时会直接
-    切掉尾巴，所以这里先按字数截一次，末尾留省略号。
-    """
-    body = (text or "").replace("[[", u"\u3010").replace("]]", u"\u3011")
-    body = " ".join(body.split())
-    if len(body) > limit:
-        body = body[:limit] + u"\u2026"
-    return body
-
-
 def _dir_summary(path):
     """预览面板里给文件夹一行"装着什么"，读不到就直说读不到。"""
     try:
@@ -1429,6 +1436,22 @@ FONT_CANDIDATES_LINUX = (
     "Source Han Sans CN", "WenQuanYi Micro Hei", "WenQuanYi Zen Hei",
     "MiSans", "DejaVu Sans",
 )
+# 标题用衬线：页头与卡片标题带一点书卷气，正文仍然是黑体，小字号才清楚。
+# Windows 上没有思源宋体时落到系统自带的宋体（SimSun），名字统一由候选链兜底。
+FONT_CANDIDATES_SERIF = (
+    # 预览是 Chrome 拿「思源宋体 Heavy」凑 600 字重：字形和墨量都对得上。
+    # 华文宋体/华文中宋是另一套字面，宽度和笔画形状都不同，不能混用。
+    "Source Han Serif SC Heavy", "Source Han Serif SC", "Noto Serif SC",
+    "Songti SC", "STSong", "华文宋体", "华文中宋", "宋体", "SimSun",
+)
+FONT_CANDIDATES_SERIF_MACOS = (
+    "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC",
+    "PingFang SC",
+)
+FONT_CANDIDATES_SERIF_LINUX = (
+    "Noto Serif CJK SC", "Noto Serif SC", "Source Han Serif SC",
+    "AR PL UMing CN", "DejaVu Serif",
+)
 _ui_font_family = None
 
 
@@ -1445,39 +1468,13 @@ def _platform_asset():
     return "windows", u"Windows 7 / 8"
 
 
-def load_private_fonts(folder):
-    """把随包的字体挂进当前进程（Windows: AddFontResourceEx + FR_PRIVATE）。
-
-    私有加载只影响本进程，不写系统字体目录、不需要管理员权限，关掉窗口就没了。
-    返回成功挂上的文件数。
-    """
-    if not IS_WINDOWS:
-        return 0
-    folder = Path(folder)
-    if not folder.is_dir():
-        return 0
-    count = 0
-    try:
-        import ctypes
-        gdi = ctypes.windll.gdi32
-    except Exception:
-        return 0
-    for path in sorted(folder.glob("*.ttf")) + sorted(folder.glob("*.otf")):
-        try:
-            if gdi.AddFontResourceExW(str(path), 0x10, 0):
-                count += 1
-        except Exception:
-            pass
-    return count
-
-
 def resolve_ui_font(root):
     """挑一个系统里真实存在的中文字体，并把它设成 Tk 的默认字体。
 
     Entry / Treeview 这些原生控件用的是 TkDefaultFont 之类的命名字体，
     只改自己画的控件不改它们，同一个窗口里就会出现两种字体。
     """
-    global _ui_font_family
+    global _ui_font_family, _ui_font_display
     try:
         import tkinter.font as tkfont
         available = set(tkfont.families(root))
@@ -1485,16 +1482,24 @@ def resolve_ui_font(root):
         available = set()
     if IS_MACOS:
         candidates = FONT_CANDIDATES_MACOS
+        serif_candidates = FONT_CANDIDATES_SERIF_MACOS
     elif IS_WINDOWS:
         candidates = FONT_CANDIDATES
+        serif_candidates = FONT_CANDIDATES_SERIF
     else:
         candidates = FONT_CANDIDATES_LINUX
+        serif_candidates = FONT_CANDIDATES_SERIF_LINUX
     for name in candidates:
         if name in available:
             _ui_font_family = name
             break
     else:
         _ui_font_family = "TkDefaultFont"
+    _ui_font_display = None
+    for name in serif_candidates:
+        if name in available:
+            _ui_font_display = name
+            break
     if _ui_font_family != "TkDefaultFont":
         try:
             import tkinter.font as tkfont
@@ -1523,46 +1528,20 @@ _ui_font_display = None
 
 
 def _font(size, weight=None, role=FONT_ROLE_BODY):
+    """字号按设计稿的像素值走。
+
+    传进来的 size 是"点"，乘 4/3 换成 96dpi 下的像素，再用负数告诉 Tk
+    这个数是像素而不是点。这样无论系统缩放是 100% 还是 150%，控件里的
+    字号都和 1180px 画布上的设计稿一一对应，不会整体放大一圈。
+    """
     family = _ui_font_family
     if role == FONT_ROLE_DISPLAY and _ui_font_display:
         family = _ui_font_display
     family = family or "TkDefaultFont"
-    size = size + FONT_SIZE_BOOST
+    pixels = max(1, int(round((size + FONT_SIZE_BOOST) * 96.0 / 72.0)))
     if weight:
-        return (family, size, weight)
-    return (family, size)
-
-
-# 字体组合：display 管页头与卡片标题，body 管其余一切。
-# 键名会写进设置文件，改名要谨慎。
-FONT_PROFILES = {
-    "modern": {"label": u"中性现代", "display": "Noto Sans SC Medium",
-               "body": "Noto Sans SC",
-               "note": u"全无衬线，字重分明，最像现在的主流桌面软件。"},
-    "editorial": {"label": u"编辑感", "display": "Noto Serif SC SemiBold",
-                  "body": "Noto Sans SC",
-                  "note": u"标题衬线、正文无衬线：标题有书卷气，正文仍然好读。"},
-    "bookish": {"label": u"书卷", "display": "Noto Serif SC Medium",
-                "body": "Noto Serif SC",
-                "note": u"通篇衬线，像在读排版好的文档；小字号略考验屏幕。"},
-    "misans": {"label": u"小米 MiSans", "display": "MiSans", "body": "MiSans",
-               "note": u"本机已装的 MiSans，笔画干净、收笔平切，观感偏轻。"},
-    "classic": {"label": u"当前默认", "display": None, "body": None,
-                "note": u"改字体之前的默认：Windows 上落到微软雅黑。"},
-}
-
-
-def apply_font_profile(key):
-    """切换字体组合。返回实际生效的 (display, body)。"""
-    global _ui_font_display, _ui_font_family
-    profile = FONT_PROFILES.get(key)
-    if profile is None:
-        return _ui_font_display, _ui_font_family
-    _ui_font_display = profile.get("display") or _ui_font_family
-    if profile.get("body"):
-        _ui_font_family = profile["body"]
-    return _ui_font_display, _ui_font_family
-
+        return (family, -pixels, weight)
+    return (family, -pixels)
 
 
 # ============================================================ 外观
@@ -1644,52 +1623,59 @@ class Theme:
 
     PALETTES = {
         ("mac", "light"): {
-            # 侧栏与内容同色，只靠 1px 线和留白分区；系统标题栏也染成这个色，
-            # 整个窗口从上到下是一整块，不会出现「白条 + 灰面」的拼接感
-            "BG": "#F5F5F7", "SIDEBAR": "#F5F5F7", "CARD": "#FFFFFF",
-            "BORDER": "#E1E1E7", "HAIRLINE": "#D9D9E0",
-            "TEXT": "#1D1D1F", "MUTED": "#5C5C63", "FAINT": "#8C8C94",
-            "ACCENT": "#007AFF", "ACCENT_HOVER": "#2B8DFF",
-            "ACCENT_PRESS": "#0063CC", "ACCENT_OFF": "#B7D5F8",
-            "ACCENT_SOFT": "#E3EEFD", "ON_ACCENT": "#FFFFFF",
-            "NAV_ON": "#ECECF1", "NAV_HOVER": "#F3F3F6",
-            "BTN": "#FFFFFF", "BTN_HOVER": "#F6F6F8", "BTN_PRESS": "#EDEDF1",
-            "FIELD": "#FFFFFF", "FIELD_BORDER": "#D8D8DE",
-            "SEG_BG": "#E3E3E9", "SEG_ON": "#FFFFFF",
-            "SEG_ON_FG": "#1D1D1F",
-            "SELECT": "#007AFF", "SELECT_FG": "#FFFFFF",
-            "SCROLL": "#C9C9D0", "SCROLL_HOVER": "#A9A9B2",
-            "HL_BG": "#FFE7A3", "HL_FG": "#5A3B00",
+            # 纸感档案：暖白纸底、白卡、深墨字、克制的靛蓝。
+            # 侧栏与内容同色，只靠 1px 线和留白分区。
+            "BG": "#F3F1EB", "SIDEBAR": "#F3F1EB", "CARD": "#FFFFFF",
+            "BORDER": "#E3DFD5", "HAIRLINE": "#EBE7DD",
+            "TEXT": "#1B1A17", "MUTED": "#67635A", "FAINT": "#938E82",
+            "ACCENT": "#1F4FD8", "ACCENT_HOVER": "#3A66E6",
+            "ACCENT_PRESS": "#173FB0", "ACCENT_OFF": "#C3CEEE",
+            "ACCENT_SOFT": "#E9EDFB", "ON_ACCENT": "#FFFFFF",
+            # 选中底色是 accent 9% 压在纸底上的实测值，比 ACCENT_SOFT 更灰一点
+            "NAV_ON": "#DFE2EA", "NAV_HOVER": "#EDEAE2",
+            "BTN": "#FFFFFF", "BTN_HOVER": "#F7F5EF", "BTN_PRESS": "#EFECE3",
+            "FIELD": "#FFFFFF", "FIELD_BORDER": "#DCD6C8",
+            "SEG_BG": "#ECE9E1", "SEG_ON": "#FFFFFF",
+            "SEG_ON_FG": "#1B1A17",
+            "SELECT": "#E4E9F8", "SELECT_FG": "#1B1A17",
+            "SCROLL": "#CFC9BA", "SCROLL_HOVER": "#B3AC9C",
+            "HL_BG": "#F5DE9E", "HL_FG": "#5A3B00",
             "ZEBRA": "#FFFFFF", "HEADING": "#FFFFFF",
-            "DANGER": "#FF3B30", "PREVIEW": "#F4F4F7", "SHADOW": "#C6C6D2",
-            "TILE_BG": "#F0F0F4",
+            "DANGER": "#C5443B", "PREVIEW": "#FAF8F3", "SHADOW": "#D9D3C5",
+            "TILE_BG": "#FAF8F3",
+            "FOLDER_SOFT": "#EDF1FF", "FOLDER_COLOR": "#3556C9",
+            "MD_SOFT": "#E8F4FF", "MD_COLOR": "#1D6FB8",
+            "TXT_SOFT": "#F1EFE9", "TXT_COLOR": "#6B675E",
         },
         ("mac", "dark"): {
-            "BG": "#1B1B1D", "SIDEBAR": "#1B1B1D", "CARD": "#2B2B2E",
-            "BORDER": "#3B3B41", "HAIRLINE": "#37373D",
-            "TEXT": "#F5F5F7", "MUTED": "#A0A0A7", "FAINT": "#7A7A82",
-            "ACCENT": "#0A84FF", "ACCENT_HOVER": "#3D9BFF",
-            "ACCENT_PRESS": "#0068D6", "ACCENT_OFF": "#2F5B8C",
-            "ACCENT_SOFT": "#143352", "ON_ACCENT": "#FFFFFF",
-            "NAV_ON": "#37373D", "NAV_HOVER": "#2E2E34",
-            "BTN": "#3A3A40", "BTN_HOVER": "#45454C", "BTN_PRESS": "#52525A",
-            "FIELD": "#2E2E32", "FIELD_BORDER": "#4B4B52",
-            "SEG_BG": "#262629", "SEG_ON": "#5A5A63",
-            "SEG_ON_FG": "#FFFFFF",
-            "SELECT": "#0A84FF", "SELECT_FG": "#FFFFFF",
-            "SCROLL": "#4D4D55", "SCROLL_HOVER": "#6B6B75",
+            "BG": "#171614", "SIDEBAR": "#171614", "CARD": "#211F1B",
+            "BORDER": "#35322B", "HAIRLINE": "#302D27",
+            "TEXT": "#F4F1EA", "MUTED": "#A8A298", "FAINT": "#7E786E",
+            "ACCENT": "#7EA0FF", "ACCENT_HOVER": "#99B5FF",
+            "ACCENT_PRESS": "#6A8DF0", "ACCENT_OFF": "#3B4A75",
+            "ACCENT_SOFT": "#2A3047", "ON_ACCENT": "#FFFFFF",
+            "NAV_ON": "#2A3047", "NAV_HOVER": "#2B2822",
+            "BTN": "#2B2822", "BTN_HOVER": "#35312A", "BTN_PRESS": "#3F3A31",
+            "FIELD": "#26231E", "FIELD_BORDER": "#3E3A32",
+            "SEG_BG": "#2B2822", "SEG_ON": "#3B362D",
+            "SEG_ON_FG": "#F4F1EA",
+            "SELECT": "#2B3040", "SELECT_FG": "#F4F1EA",
+            "SCROLL": "#4A453B", "SCROLL_HOVER": "#625B4E",
             "HL_BG": "#6B5200", "HL_FG": "#FFE7A3",
-            "ZEBRA": "#2B2B2E", "HEADING": "#2B2B2E",
-            "DANGER": "#FF453A", "PREVIEW": "#232326", "SHADOW": "#09090A",
-            "TILE_BG": "#232326",
+            "ZEBRA": "#211F1B", "HEADING": "#211F1B",
+            "DANGER": "#FF6B61", "PREVIEW": "#26231E", "SHADOW": "#0B0A09",
+            "TILE_BG": "#26231E",
+            "FOLDER_SOFT": "#2B3552", "FOLDER_COLOR": "#9DB8FF",
+            "MD_SOFT": "#1D2A38", "MD_COLOR": "#8CCBFF",
+            "TXT_SOFT": "#2A2822", "TXT_COLOR": "#B8B2A8",
         },
     }
 
     # 卡片 16 / 控件 10 / 输入框 12 / 导航 10：整套是同一把尺子，
     # 内层取外层减间隙，看起来才是同心的。
     METRICS = {
-        "mac": {"RADIUS_CARD": 18, "RADIUS_CTRL": 12, "RADIUS_FIELD": 14,
-                "RADIUS_NAV": 12, "RADIUS_INNER": 12,
+        "mac": {"RADIUS_CARD": 16, "RADIUS_CTRL": 10, "RADIUS_FIELD": 12,
+                "RADIUS_NAV": 9, "RADIUS_INNER": 10,
                 "PAD_CARD": 16, "GAP": 14, "ROW_H": 34,
                 "NAV_W": 216, "USE_ZEBRA": False, "CORNER_N": 2.6,
                 "SHADOW_DROP": 3},
@@ -1866,7 +1852,7 @@ _PHOTO_OWNER = [None]
 
 
 def _rounded_photo(width, height, radius, fill, under, n=None, border=None,
-                   border_w=1):
+                   border_w=1, corners="all"):
     """画一张带抗锯齿的连续曲率圆角贴图。
 
     Tk 没有圆角控件，只能自己生成图片。逐行算出该行左右两个边缘的精确位置：
@@ -1889,7 +1875,7 @@ def _rounded_photo(width, height, radius, fill, under, n=None, border=None,
 
     if n is None:
         n = getattr(Theme, "CORNER_N", 2.0)
-    key = (width, height, radius, fill, under, n, border, border_w)
+    key = (width, height, radius, fill, under, n, border, border_w, corners)
     cached = _PHOTO_CACHE.get(key)
     if cached is not None:
         return cached
@@ -1938,118 +1924,25 @@ def _rounded_photo(width, height, radius, fill, under, n=None, border=None,
             return "{" + "} {".join(text) + "}"
 
         image.put(fill, to=(0, 0, width, height))
-        image.put(block(rows), to=(0, 0))
-        image.put(block(rows, True), to=(width - r, 0))
+        if corners != "bottom":
+            image.put(block(rows), to=(0, 0))
+            image.put(block(rows, True), to=(width - r, 0))
         image.put(block(reversed(rows)), to=(0, height - r))
         image.put(block(reversed(rows), True), to=(width - r, height - r))
 
         if border:
-            # 直边段描边：上、下、左、右各一条，四次矩形就够
-            image.put(border, to=(r, 0, width - r, border_w))
+            # 直边段描边：上、下、左、右各一条，四次矩形就够。
+            # 只圆下角时，上边和左右两侧都是完整的直边，不用给圆角留缺口。
+            edge = 0 if corners == "bottom" else r
+            image.put(border, to=(edge, 0, width - edge, border_w))
             image.put(border, to=(r, height - border_w, width - r, height))
-            image.put(border, to=(0, r, border_w, height - r))
-            image.put(border, to=(width - border_w, r, width, height - r))
+            image.put(border, to=(0, edge, border_w, height - r))
+            image.put(border, to=(width - border_w, edge, width, height - r))
 
     if len(_PHOTO_CACHE) > 260:
         _PHOTO_CACHE.clear()
     _PHOTO_CACHE[key] = image
     return image
-
-
-def _corner_tiles(radius, fill, under):
-    """生成一张圆角矩形的四个角，返回 {"nw": photo, ...}。
-
-    做法是先画一张 2r×2r、四角都是连续曲率圆角的贴图，再从四个角各裁一块
-    r×r 出来。直接按角算覆盖率也行，但那样等于把 _rounded_photo 里已验证过的
-    边缘混合逻辑再写一遍，没必要。
-    """
-    if not _TK_OK or radius < 2:
-        return {}
-    key = ("tiles", radius, fill, under, id(getattr(tk, "_default_root", None)))
-    cache = getattr(_corner_tiles, "_cache", None)
-    if cache is None:
-        cache = _corner_tiles._cache = {}
-    if key in cache:
-        return cache[key]
-
-    base = _rounded_photo(radius * 2, radius * 2, radius, fill, under)
-    if base is None:
-        return {}
-    tiles = {}
-    for name, (sx, sy) in (("nw", (0, 0)), ("ne", (radius, 0)),
-                           ("sw", (0, radius)), ("se", (radius, radius))):
-        tile = tk.PhotoImage(width=radius, height=radius)
-        tile.tk.call(tile, "copy", base, "-from", sx, sy,
-                     sx + radius, sy + radius, "-to", 0, 0)
-        tiles[name] = tile
-    cache[key] = tiles
-    return tiles
-
-
-class RowMasks(object):
-    """把列表里某一行的直角高亮磨成圆角。
-
-    ttk 的选中/悬停底色由主题引擎画成实心矩形，样式表里没有圆角可设。这里的办法
-    是在行的四个角各贴一张 radius×radius 的小图，把角上那块重新画成「内圆角 +
-    卡片底色」——看起来就是一个圆角行，文字和行高都不用动。
-
-    贴图挂在树控件自己身上，坐标直接来自 bbox，不用在父容器与控件之间换算。
-    """
-
-    def __init__(self, tree, radius=10):
-        self.tree = tree
-        self.radius = radius
-        self.labels = {}
-        self._showing = None
-        for name in ("nw", "ne", "sw", "se"):
-            label = tk.Label(tree, bd=0, padx=0, pady=0, highlightthickness=0,
-                             borderwidth=0, background=Theme.CARD)
-            self.labels[name] = label
-        self.hide()
-
-    def hide(self):
-        for label in self.labels.values():
-            try:
-                label.place_forget()
-            except Exception:
-                pass
-        self._showing = None
-
-    def apply_to(self, iid, fill, under=None):
-        under = under or Theme.CARD
-        if not iid or not self.tree.exists(iid):
-            self.hide()
-            return
-        try:
-            columns = self.tree["columns"]
-            box = self.tree.bbox(iid, columns[0] if columns else "#0")
-            width = self.tree.winfo_width()
-        except Exception:
-            # 控件正在销毁（切主题、关窗口）时这些调用会抛 TclError
-            self.hide()
-            return
-        if not box:
-            # 这一行被滚出可视区了
-            self.hide()
-            return
-        _, y, _, height = box
-        radius = self.radius
-        if height < radius * 2:
-            radius = max(2, height // 2 - 1)
-        tiles = _corner_tiles(radius, fill, under)
-        if not tiles:
-            self.hide()
-            return
-
-        self.labels["nw"].configure(image=tiles["nw"])
-        self.labels["ne"].configure(image=tiles["ne"])
-        self.labels["sw"].configure(image=tiles["sw"])
-        self.labels["se"].configure(image=tiles["se"])
-        self._showing = (iid, y, height, width, fill)
-        for name, (dx, dy) in (("nw", (0, y)), ("ne", (width - radius, y)),
-                               ("sw", (0, y + height - radius)),
-                               ("se", (width - radius, y + height - radius))):
-            self.labels[name].place(x=dx, y=dy, width=radius, height=radius)
 
 
 class SlimScrollbar(_BASE_CANVAS):
@@ -2134,50 +2027,6 @@ class SlimScrollbar(_BASE_CANVAS):
             self.command("moveto", "%.4f" % target)
 
 
-class ThinProgress(_BASE_CANVAS):
-    """细长圆角进度条，替代 ttk.Progressbar 的 indeterminate 模式。
-
-    ttk 那条是方块，圆角只能用贴图画。宽度固定，色块在轨道里来回滑。
-    """
-
-    def __init__(self, master, length=90, height=4, under=None):
-        self.length = length
-        self.bar_h = height
-        self.under = under or Theme.BG
-        _BASE_CANVAS.__init__(self, master, width=length, height=height,
-                           bg=self.under, highlightthickness=0, bd=0, takefocus=0)
-        self._job = None
-        self._phase = 0.0
-
-    def start(self, interval=12):
-        if self._job is None:
-            self._tick(max(8, int(interval)))
-
-    def stop(self):
-        if self._job is not None:
-            try:
-                self.after_cancel(self._job)
-            except Exception:
-                pass
-            self._job = None
-        self.delete("all")
-
-    def _tick(self, interval):
-        self.delete("all")
-        chunk = max(12, self.length // 3)
-        travel = self.length + chunk
-        x = int(self._phase * travel) - chunk
-        photo = _rounded_photo(chunk, self.bar_h, self.bar_h // 2,
-                               Theme.ACCENT, self.under)
-        if photo is not None:
-            self._photo = photo
-            self.create_image(x, 0, image=photo, anchor="nw")
-        self._phase += 0.06
-        if self._phase > 1.0:
-            self._phase = 0.0
-        self._job = self.after(interval, lambda: self._tick(interval))
-
-
 def _shadow_photos(width, height, radius, under):
     """卡片下方的软投影：离卡片越近越深，只在下沿露出几条。
 
@@ -2205,7 +2054,7 @@ class RoundPanel(_BASE_FRAME):
 
     def __init__(self, master, radius=None, fill=None, under=None, pad=None,
                  border=None, auto_height=False, shadow=None, pad_x=None,
-                 **kwargs):
+                 corners="all", **kwargs):
         try:
             under = under if under is not None else _under_of(master)
         except Exception:
@@ -2225,9 +2074,14 @@ class RoundPanel(_BASE_FRAME):
         self.pad_x = pad if pad_x is None else pad_x
         self.border = border
         self.auto_height = auto_height
+        # 只圆下角：给"贴在卡片底部、左右到边"的预览条用
+        self.corners = corners
+        # 底部留给贴边子面板的高度：内容区要相应缩短，否则会压到它下面
+        self.reserved = 0
         self.shadow = getattr(Theme, "SHADOW_DROP", 0) > 0 if shadow is None else shadow
         self._job = None
         self._fit_job = None
+        self._drawn_key = None
 
         self.canvas = tk.Canvas(self, bg=under, highlightthickness=0, bd=0)
         if auto_height:
@@ -2258,16 +2112,52 @@ class RoundPanel(_BASE_FRAME):
         self._redraw()
 
     def _on_configure(self, event=None):
+        width = event.width if event is not None else self.canvas.winfo_width()
+        height = event.height if event is not None else self.canvas.winfo_height()
+        # 最小化拉起或重复 Configure 时尺寸没变：直接跳过，避免无谓重画整张圆角图
+        if self._drawn_key is not None and not self.auto_height:
+            if (self._drawn_key[0] == width and self._drawn_key[1] == height
+                    and self._drawn_key[2] == self.fill
+                    and self._drawn_key[4] == self.border):
+                return
         if self._job:
             self.canvas.after_cancel(self._job)
-        self._job = self.canvas.after(16, self._redraw)
+            self._job = None
+        # 首次渲染直接同步画完，消除切页/换主题时延迟 16ms 导致的空白与错位；
+        # 连续拖拽缩放时再做 16ms 节流。
+        if self._drawn_key is None:
+            self._redraw()
+        else:
+            self._job = self.canvas.after(16, self._redraw)
 
     def _schedule_fit(self, event=None):
         if not self.auto_height:
             return
         if self._fit_job:
             self.canvas.after_cancel(self._fit_job)
-        self._fit_job = self.canvas.after(16, self._fit)
+            self._fit_job = None
+        if self._drawn_key is None:
+            self._fit()
+        else:
+            self._fit_job = self.canvas.after(16, self._fit)
+
+    def flush(self):
+        """取消挂起的延迟重绘并立即同步绘完（切页与换主题前调用）。"""
+        if self._fit_job:
+            try:
+                self.canvas.after_cancel(self._fit_job)
+            except Exception:
+                pass
+            self._fit_job = None
+        if self._job:
+            try:
+                self.canvas.after_cancel(self._job)
+            except Exception:
+                pass
+            self._job = None
+        if self.auto_height:
+            self._fit()
+        self._redraw()
 
     def _fit(self):
         """按内容把 canvas 高度收到刚好够用。"""
@@ -2285,25 +2175,30 @@ class RoundPanel(_BASE_FRAME):
         width = self.canvas.winfo_width()
         height = self.canvas.winfo_height()
 
-        # 自动高度：先按内容算一次，不够就把 canvas 撑到刚好，等下一轮
-        # Configure 再画。放在这里而不是只靠 inner 的 Configure，
-        # 是因为 canvas 被压到 1px 时窗口项不一定再产生尺寸变化。
+        # 自动高度：先按内容把高度调齐并直接按目标高度画完，
+        # 不再 return 等下一轮 Configure + 16ms，避免卡片背景晚一拍才出现。
         if self.auto_height:
             need = self.inner.winfo_reqheight() + self.pad * 2 + self._drop()
             if abs(need - height) > 1:
                 self.canvas.configure(height=need)
-                return
+                height = need
 
         if width < 2 or height < 2:
             return
+        drop = self._drop()
+        key = (width, height, self.fill, self.under, self.border,
+               self.radius, self.corners, drop)
+        if key == self._drawn_key:
+            return
+
         self.canvas.delete("panel")
-        body = max(2, height - self._drop())
+        body = max(2, height - drop)
 
         for dy, photo in _shadow_photos(width, body, self.radius, self.under):
             self.canvas.create_image(0, dy, image=photo, anchor="nw",
                                      tags="panel")
         image = _rounded_photo(width, body, self.radius, self.fill, self.under,
-                               border=self.border)
+                               border=self.border, corners=self.corners)
         if image is not None:
             self.canvas.create_image(0, 0, image=image, anchor="nw",
                                      tags="panel")
@@ -2312,8 +2207,40 @@ class RoundPanel(_BASE_FRAME):
         if self.auto_height:
             self.canvas.itemconfigure(self._window, width=inner_width)
         else:
-            self.canvas.itemconfigure(self._window, width=inner_width,
-                                      height=max(1, body - self.pad * 2))
+            self.canvas.itemconfigure(
+                self._window, width=inner_width,
+                height=max(1, body - self.pad * 2 - self.reserved))
+        self._drawn_key = key
+
+
+def _flush_panels(widget):
+    """自底向上递归同步刷新容器内所有 RoundPanel。
+
+    必须先刷内嵌子卡片（如设置页的 path_row）并让几何生效，外层 auto_height
+    卡片才能量到正确的 inner 高度，避免切页首帧出现卡片高度错位与重影。
+    """
+    try:
+        children = widget.winfo_children()
+    except Exception:
+        children = ()
+    changed = False
+    for child in children:
+        if _flush_panels(child):
+            changed = True
+    if isinstance(widget, RoundPanel):
+        if changed:
+            try:
+                widget.update_idletasks()
+            except Exception:
+                pass
+        try:
+            old_key = widget._drawn_key
+            widget.flush()
+            if widget._drawn_key != old_key:
+                changed = True
+        except Exception:
+            pass
+    return changed
 
 
 def _button_colors(kind, active=True):
@@ -2354,8 +2281,9 @@ class RoundButton(_BASE_CANVAS):
 
         if under is None:
             under = _under_of(master, Theme.BG)
-        self._font = tkfont.Font(family=_ui_font_family or "TkDefaultFont",
-                                 size=font_size)
+        self._font = tkfont.Font(
+            family=_ui_font_family or "TkDefaultFont",
+            size=-max(1, int(round(font_size * 96.0 / 72.0))))
         text_width = self._font.measure(text) if text else 0
         if icon:
             text_width += 25
@@ -2475,15 +2403,17 @@ class Chip(_BASE_CANVAS):
     原来是普通 Label，四四方方的，跟界面里其他圆角控件不是一套语言。
     """
 
-    X_ZONE = 18
+    X_ZONE = 16
 
     def __init__(self, master, text, command=None, under=None, height=22,
                  pad_x=10, font_size=9, on_delete=None, **kwargs):
         import tkinter.font as tkfont
         under = under or _under_of(master, Theme.BG)
-        self._font = tkfont.Font(family=_ui_font_family or "TkDefaultFont",
-                                 size=font_size)
-        width = self._font.measure(text) + pad_x * 2 + self.X_ZONE
+        self._font = tkfont.Font(
+            family=_ui_font_family or "TkDefaultFont",
+            size=-max(1, int(round(font_size * 96.0 / 72.0))))
+        # 文字 + 左右内距 + 「6px 间隔 + 约 7px 的 ×」
+        width = self._font.measure(text) + pad_x * 2 + 13
         _BASE_CANVAS.__init__(self, master, width=width, height=height,
                               bg=under, highlightthickness=0, bd=0,
                               cursor="hand2", **kwargs)
@@ -2521,39 +2451,36 @@ class Chip(_BASE_CANVAS):
     def _render(self):
         self.delete("all")
         self._keep = []
-        fill = Theme.BTN_HOVER if self._hover else Theme.BTN
-        photo = _rounded_photo(self._chip_w, self._chip_h, 7, fill, self.under)
+        # 圆角描边：悬停时整圈变强调色，和设计稿的 .chip:hover 一致
+        outline = Theme.ACCENT if self._hover else Theme.BORDER
+        photo = _rounded_photo(self._chip_w, self._chip_h, 8, Theme.CARD,
+                               self.under, border=outline)
         if photo is not None:
             self.create_image(0, 0, image=photo, anchor="nw")
             self._keep.append(photo)
-        text_w = self._chip_w - self.X_ZONE
         self.create_text(self._pad_x, self._chip_h / 2.0, text=self.text,
-                         fill=Theme.MUTED, font=self._font, anchor="w")
-        # 右上角的 ×：跟搜索框用同一枚 x-glass 图标，别一处图标一处手画线
-        # 摆在真正的右上角，尺寸给到 12px：8px 太小，鼠标准不到
-        cx = self._chip_w - 9
-        cy = 7
-        color = Theme.MUTED if self._hover else Theme.FAINT
-        mark = _asset_icon("x-glass", 12, color, fill)
-        if mark is not None:
-            self.create_image(cx, cy, image=mark, anchor="center")
-            self._keep.append(mark)
+                         fill=Theme.TEXT, font=self._font, anchor="w")
+        self.create_text(self._chip_w - 12.5, self._chip_h / 2.0,
+                         text=u"\u00d7",
+                         fill=Theme.FAINT, font=_font(9), anchor="center")
 
 
 class Segmented(_BASE_CANVAS):
     """分段控件。容器与选中块半径差 3，内外是同心的两圈圆角。"""
 
     def __init__(self, master, options, value, command=None, height=28,
-                 font_size=10, padx=14, under=None, icons=None, **kwargs):
+                 font_size=10, padx=14, under=None, icons=None,
+                 border=None, **kwargs):
         import tkinter.font as tkfont
 
         if under is None:
             under = _under_of(master, Theme.BG)
-        self._font = tkfont.Font(family=_ui_font_family or "TkDefaultFont",
-                                 size=font_size)
+        self._font = tkfont.Font(
+            family=_ui_font_family or "TkDefaultFont",
+            size=-max(1, int(round(font_size * 96.0 / 72.0))))
         self.icons = list(icons or [])
         if self.icons:
-            seg_width = height + 6
+            seg_width = height + 2
         else:
             widest = max(self._font.measure(label) for _, label in options)
             seg_width = widest + padx * 2
@@ -2566,6 +2493,7 @@ class Segmented(_BASE_CANVAS):
         self.seg_width = seg_width
         self.box_height = height
         self.under = under
+        self.border = border
         self._keep = []
         self._pill_item = None
         self._pill_x = None
@@ -2639,7 +2567,8 @@ class Segmented(_BASE_CANVAS):
         radius = Theme.RADIUS_CTRL
         inner_radius = max(0, radius - 3)
 
-        base = _rounded_photo(width, height, radius, Theme.SEG_BG, self.under)
+        base = _rounded_photo(width, height, radius, Theme.SEG_BG, self.under,
+                              border=self.border)
         if base is not None:
             self.create_image(0, 0, image=base, anchor="nw")
             self._keep.append(base)
@@ -2666,7 +2595,7 @@ class Segmented(_BASE_CANVAS):
                              else Theme.SEG_ON_FG)
                 else:
                     color = Theme.MUTED
-                size = 16
+                size = 14
                 _draw_named_icon(self, icon, center - size / 2.0,
                                  (height - size) / 2.0, size, color, 1.5,
                                  bg=Theme.SEG_ON if active else Theme.SEG_BG)
@@ -3105,6 +3034,13 @@ ASSET_ALIASES = {
     "sun": ("sun", True),
     "moon": ("moon", True),
     "hint": ("info", True),
+    "info": ("info", True),
+    "folder": ("folder", True),
+    "plus": ("plus", True),
+    "dots": ("dots", True),
+    "lock": ("lock", True),
+    "display": ("display", True),
+    "x": ("x-glass", True),
 }
 
 
@@ -3113,13 +3049,8 @@ def _draw_named_icon(canvas, name, x, y, size, color, width=1.5, bg=None):
 
     统一走这一个入口，换图标只需要改 assets，不用动每个控件的绘制代码。
     """
-    if name == "display":
-        # 这两张日夜图都是纯黑的线稿（实测不透明像素平均亮度 0/255），
-        # 深色下直接贴上去就是黑的看不见。这里按主题色重染，跟其他图标一致。
-        asset, tint = ("appearance-light" if Theme.MODE == "light"
-                       else "appearance-dark"), True
-    else:
-        asset, tint = ASSET_ALIASES.get(name, (None, True))
+    # 所有图标都走 assets 里由设计稿 SVG 栅格化的 PNG，不再手画
+    asset, tint = ASSET_ALIASES.get(name, (None, True))
     if asset:
         under = bg or _under_of(canvas, Theme.BG)
         photo = _asset_icon(asset, size, color, under, tint=tint)
@@ -3160,27 +3091,26 @@ def _inline_hint(parent, text, bg=None, size=14, padx=4):
     按钮的解释挂在按钮自己的 Tooltip 上。
     """
     under = bg or Theme.CARD
-    dot = _BASE_CANVAS(parent, width=size, height=size, bg=under,
+    # 设计稿的 svg 是 14px 的 24 格画布：圆圈只占 17/24，不是整块 14px。
+    # 之前把 14 当成圆的直径，画出来比设计稿大一圈、笔画也粗。
+    svg = float(size)
+    box = max(16, int(round(svg)) + 4)
+    dot = _BASE_CANVAS(parent, width=box, height=box, bg=under,
                        highlightthickness=0, bd=0, cursor="hand2")
     dot.pack(side="left", padx=(padx, 0))
-    dot._hint_photo = _asset_icon("info", size, Theme.FAINT, under)
-    if dot._hint_photo is not None:
-        dot.create_image(0, 0, image=dot._hint_photo, anchor="nw")
-    dot._hint_on = _asset_icon("info", size, Theme.MUTED, under)
 
-    def enter(event=None):
+    def draw(color):
         dot.delete("all")
-        if dot._hint_on is not None:
-            dot.create_image(0, 0, image=dot._hint_on, anchor="nw")
+        # 汉字墨迹在行盒里略偏下：画布垂直居中后图标会高出一个像素，
+        # 往下补 1px 才能和「索引库」的视觉中线齐平。
+        _draw_named_icon(dot, "info", (box - svg) / 2.0,
+                         (box - svg) / 2.0 + 1, int(round(svg)), color, 1.7,
+                         bg=under)
 
-    def leave(event=None):
-        dot.delete("all")
-        if dot._hint_photo is not None:
-            dot.create_image(0, 0, image=dot._hint_photo, anchor="nw")
-
-    dot.bind("<Enter>", enter)
-    dot.bind("<Leave>", leave)
-    Tooltip(dot, text)
+    draw(Theme.FAINT)
+    dot.bind("<Enter>", lambda event: draw(Theme.MUTED))
+    dot.bind("<Leave>", lambda event: draw(Theme.FAINT))
+    Tooltip(dot, text, placement="info")
     return dot
 
 
@@ -3189,15 +3119,21 @@ class Tooltip:
 
     Tk 没有原生 tooltip，只能自己开一个无边框窗口。窗口挂在被说明的控件上，
     控件销毁时一起收掉，主题切换重建控件前也会统一清一遍。
+
+    placement="info" 的提示按设计稿挂在带圈感叹号正下方；其余控件仍放在右侧，
+    免得提示板压住按钮本身。
     """
 
-    def __init__(self, widget, text, delay=350, wrap=300):
+    def __init__(self, widget, text, delay=350, wrap=300, placement="right"):
         self.widget = widget
         self.text = text
         self.delay = delay
         self.wrap = wrap
+        self.placement = placement
         self.job = None
         self.win = None
+        self._hide_job = None
+        self._anim_job = None
         widget.bind("<Enter>", self._schedule, add="+")
         widget.bind("<Leave>", self.hide, add="+")
         widget.bind("<ButtonPress>", self.hide, add="+")
@@ -3219,11 +3155,10 @@ class Tooltip:
             self.job = None
 
     def show(self):
-        """在主窗口里盖一层浮层，而不是另开窗口。
+        """弹出说明板。
 
-        另开 Toplevel 看着更"像"提示框，但无边框窗口的圆角只能靠系统裁轮廓，
-        裁出来是硬边、还会把描边切掉。主窗口内的 Canvas 没有这个限制：
-        圆角用同一套连续曲率贴图，边缘自带抗锯齿。
+         Windows 上另开一个无边框窗口，用 -transparentcolor 把圆角外层抠掉；
+        其他平台在主窗口里盖一层 Canvas。
         """
         self._cancel()
         job = getattr(self, "_hide_job", None)
@@ -3242,12 +3177,18 @@ class Tooltip:
         if host is None:
             return
 
-        radius = 10
-        pad_x, pad_y = 13, 10
-        wrap = self.wrap
+        info = self.placement == "info"
+        # 设计稿：宽 268px、内边距 10/11、1px 描边、11px 字号、行高 1.65。
+        radius = 9 if info else 10
+        border = Theme.BORDER if info else None
+        border_w = 1 if border else 0
+        pad_x, pad_y = (11, 10) if info else (13, 10)
+        wrap = 244 if info else self.wrap
+        font = _font(8.25) if info else _font(9)
 
         import tkinter.font as tkfont
-        measure = tkfont.Font(family=_ui_font_family or "TkDefaultFont", size=10)
+        measure = tkfont.Font(font=font)
+        step = 18 if info else measure.metrics("linespace")
         lines = []
         for para in str(self.text).split("\n"):
             if not para.strip():
@@ -3262,9 +3203,12 @@ class Tooltip:
                     current = char
             if current:
                 lines.append(current)
-        text = "\n".join(lines)
-        w = max([measure.measure(line) for line in lines] + [60]) + pad_x * 2
-        h = measure.metrics("linespace") * max(1, len(lines)) + pad_y * 2
+        if info:
+            w = 268
+        else:
+            w = max([measure.measure(line) for line in lines] + [60]) + pad_x * 2
+        h = step * max(1, len(lines)) + pad_y * 2 + border_w * 2
+        tx, ty = pad_x + border_w, pad_y + border_w
 
         # 先算出落点，再按落点底下真正的底色画圆角。
         # 之前把「底色」写死成页面背景灰，提示板压在白卡片上时，圆角外侧那四个
@@ -3274,16 +3218,27 @@ class Tooltip:
             host_h = host.winfo_height()
             ox = self.widget.winfo_rootx() - host.winfo_rootx()
             oy = self.widget.winfo_rooty() - host.winfo_rooty()
+            widget_w = self.widget.winfo_width()
+            widget_h = self.widget.winfo_height()
         except Exception:
-            host_w, host_h, ox, oy = 1024, 768, 0, 0
-        x = ox + self.widget.winfo_width() + 8
-        y = oy - 6
-        if x + w > host_w - 8:
-            x = ox - w - 8
+            host_w, host_h, ox, oy, widget_w, widget_h = 1024, 768, 0, 0, 18, 18
+        if info:
+            # 设计稿：提示板在感叹号下方 6px，左边缘比 18px 图标框再往左 8px
+            x = ox - 8
+            y = oy + widget_h + 6
+            if x + w > host_w - 8:
+                x = ox + widget_w - w + 8
+            if y + h > host_h - 8:
+                y = oy - h - 6
+        else:
+            x = ox + widget_w + 8
+            y = oy - 6
+            if x + w > host_w - 8:
+                x = ox - w - 8
+            if y + h > host_h - 8:
+                y = oy - h - 6
         x = max(8, min(x, max(8, host_w - w - 8)))
         y = max(8, min(y, max(8, host_h - h - 8)))
-
-        edge = _mix(Theme.BORDER, Theme.TEXT, 0.16)
 
         if IS_WINDOWS:
             # Windows 上另开一个无边框窗口，用 -transparentcolor 把圆角外层抠掉。
@@ -3296,28 +3251,29 @@ class Tooltip:
             try:
                 top.attributes("-topmost", True)
                 top.attributes("-transparentcolor", veil)
+                top.attributes("-alpha", 0.0)
             except Exception:
                 pass
             canvas = tk.Canvas(top, width=w, height=h, bg=veil,
                                highlightthickness=0, bd=0)
             canvas.pack()
-            photo = _rounded_photo(w, h, radius, Theme.CARD, veil, border=edge)
+            if border:
+                photo = _rounded_photo(w, h, radius, Theme.CARD, veil,
+                                       border=border, border_w=border_w)
+            else:
+                photo = _rounded_photo(w, h, radius, Theme.CARD, veil)
             if photo is not None:
                 canvas.create_image(0, 0, image=photo, anchor="nw")
                 canvas.image = photo
-            canvas.create_text(pad_x, pad_y, text=text, anchor="nw",
-                               fill=Theme.MUTED, font=_font(10), justify="left")
+            for index, line in enumerate(lines):
+                canvas.create_text(tx, ty + index * step, text=line,
+                                   anchor="nw", fill=Theme.MUTED, font=font,
+                                   justify="left")
             top.update_idletasks()
             top.geometry("%dx%d+%d+%d" % (w, h, host.winfo_rootx() + x,
                                           host.winfo_rooty() + y))
-            try:
-                top.attributes("-alpha", 0.0)
-                for index in range(1, 4):
-                    top.attributes("-alpha", index / 3.0)
-                    top.update_idletasks()
-            except Exception:
-                pass
             self.win = top
+            self._fade_in(top)
             return
 
         under = self._background_at(host, x, y, w, h)
@@ -3327,18 +3283,52 @@ class Tooltip:
             host._tooltip_layer = layer
         layer.delete("all")
         layer.configure(width=w, height=h, bg=under)
-        photo = _rounded_photo(w, h, radius, Theme.CARD, under, border=edge)
+        if border:
+            photo = _rounded_photo(w, h, radius, Theme.CARD, under,
+                                   border=border, border_w=border_w)
+        else:
+            photo = _rounded_photo(w, h, radius, Theme.CARD, under)
         if photo is not None:
             layer.create_image(0, 0, image=photo, anchor="nw")
             layer.tip_photo = photo
-        layer.create_text(pad_x, pad_y, text=text, anchor="nw",
-                          fill=Theme.MUTED, font=_font(10), justify="left")
+        for index, line in enumerate(lines):
+            layer.create_text(tx, ty + index * step, text=line, anchor="nw",
+                              fill=Theme.MUTED, font=font, justify="left")
         layer.place(x=x, y=y, width=w, height=h)
         try:
             layer.lift()
         except Exception:
             pass
         self.win = layer
+
+    def _fade_in(self, top, frames=8, interval=15):
+        """淡入：透明度按 ease-out 走 8 帧、约 120ms。
+
+        Tk 的 alpha 是合成层属性，改它不触发重绘。一帧一帧用 after 排队，
+        不要用 update_idletasks 连着刷——那样窗口根本没机会把中间帧送出去，
+        看起来就是"啪"地一下出现。
+        """
+
+        def tick(step=0):
+            self._anim_job = None
+            try:
+                if self.win is not top or not top.winfo_exists():
+                    return
+            except Exception:
+                return
+            k = float(step + 1) / frames
+            eased = 1.0 - (1.0 - k) ** 3
+            try:
+                top.attributes("-alpha", max(0.02, eased))
+            except Exception:
+                return
+            if step + 1 < frames:
+                try:
+                    self._anim_job = top.after(interval, tick, step + 1)
+                except Exception:
+                    self._anim_job = None
+
+        tick()
 
     def hide(self, event=None):
         """延后 60ms 再收，别一离开就硬拔。
@@ -3362,19 +3352,231 @@ class Tooltip:
         self._hide_job = None
         win = self.win
         self.win = None
+        job = self._anim_job
+        self._anim_job = None
+        if job is not None and win is not None:
+            try:
+                win.after_cancel(job)
+            except Exception:
+                pass
         if win is None:
             return
         try:
             if isinstance(win, tk.Toplevel):
-                # 淡出再销毁：直接 destroy 会硬切一下，alpha 是合成层的事，不掉帧
-                for index in (3, 2, 1, 0):
-                    win.attributes("-alpha", index / 3.0)
-                    win.update_idletasks()
-                win.destroy()
+                if win.winfo_exists():
+                    win.destroy()
             else:
                 win.place_forget()
         except Exception:
             pass
+
+
+_GDI_TITLE_CACHE = {}
+_GDI_TITLE_OWNER = [None]
+
+
+def _rgb_png(width, height, rgb):
+    """把 RGB 字节串包成 PNG，Tk 8.6 的 PhotoImage 能直接读。"""
+    import struct
+    import zlib
+
+    def chunk(tag, data):
+        return (struct.pack(">I", len(data)) + tag + data +
+                struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff))
+    raw = bytearray()
+    for y in range(height):
+        raw.append(0)
+        raw.extend(rgb[y * width * 3:(y + 1) * width * 3])
+    return (b"\x89PNG\r\n\x1a\n" +
+            chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) +
+            chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b""))
+
+
+def _gdi_title_photo(text, family, pixels, color, bg):
+    """用 GDI 的灰度抗锯齿把一行标题画成 Tk 图片。
+
+    Tk 画字跟随系统 ClearType：同样 28px 的宋体，笔画比浏览器粗一成、边缘
+    还带彩边，和设计稿并排就是两种字重。这里改用 ANTIALIASED_QUALITY 自己
+    画一遍，墨量和浏览器只差几个百分点。返回 (图片, 左侧留白, 墨迹高度)。
+    非 Windows 或失败时返回 None，调用方退回普通文字 Label。
+    """
+    if not IS_WINDOWS or not family or not text:
+        return None
+    # 图片归某个 Tk 解释器所有：换了根窗口就得整批丢掉，否则新窗口引用旧图会报
+    # image "pyimageN" doesn't exist
+    owner = getattr(tk, "_default_root", None)
+    if _GDI_TITLE_OWNER[0] is not owner:
+        _GDI_TITLE_CACHE.clear()
+        _GDI_TITLE_OWNER[0] = owner
+    key = (text, family, pixels, color, bg)
+    if key in _GDI_TITLE_CACHE:
+        return _GDI_TITLE_CACHE[key]
+    try:
+        import base64
+        import ctypes
+        import ctypes.wintypes as wt
+
+        gdi = ctypes.windll.gdi32
+        user = ctypes.windll.user32
+        gdi.CreateCompatibleDC.restype = ctypes.c_void_p
+        gdi.CreateCompatibleDC.argtypes = [ctypes.c_void_p]
+        gdi.CreateDIBSection.restype = ctypes.c_void_p
+        gdi.CreateDIBSection.argtypes = [ctypes.c_void_p, ctypes.c_void_p,
+                                         ctypes.c_uint, ctypes.POINTER(ctypes.c_void_p),
+                                         ctypes.c_void_p, ctypes.c_uint]
+        gdi.SelectObject.restype = ctypes.c_void_p
+        gdi.SelectObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        gdi.CreateFontW.restype = ctypes.c_void_p
+        gdi.CreateFontW.argtypes = ([ctypes.c_int] * 5 + [ctypes.c_uint] * 8 +
+                                    [ctypes.c_wchar_p])
+        gdi.SetTextColor.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+        gdi.SetBkMode.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        gdi.TextOutW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                                 ctypes.c_wchar_p, ctypes.c_int]
+        gdi.GetTextExtentPoint32W.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p,
+                                              ctypes.c_int, ctypes.POINTER(wt.SIZE)]
+        user.GetDC.restype = ctypes.c_void_p
+        user.GetDC.argtypes = [ctypes.c_void_p]
+        user.ReleaseDC.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+
+        class _Header(ctypes.Structure):
+            _fields_ = [("biSize", wt.DWORD), ("biWidth", ctypes.c_long),
+                        ("biHeight", ctypes.c_long), ("biPlanes", wt.WORD),
+                        ("biBitCount", wt.WORD), ("biCompression", wt.DWORD),
+                        ("biSizeImage", wt.DWORD), ("biXPelsPerMeter", ctypes.c_long),
+                        ("biYPelsPerMeter", ctypes.c_long), ("biClrUsed", wt.DWORD),
+                        ("biClrImportant", wt.DWORD)]
+
+        screen = user.GetDC(None)
+        mem = gdi.CreateCompatibleDC(screen)
+        extent = wt.SIZE()
+        font = gdi.CreateFontW(-pixels, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 4, 0,
+                               family)
+        gdi.SelectObject(mem, font)
+        gdi.GetTextExtentPoint32W(mem, text, len(text), ctypes.byref(extent))
+        pad = 4
+        width = extent.cx + pad * 2
+        height = extent.cy + pad * 2
+        header = _Header(ctypes.sizeof(_Header), width, -height, 1, 32, 0, 0, 0, 0, 0, 0)
+        bits = ctypes.c_void_p()
+        bmp = gdi.CreateDIBSection(screen, ctypes.byref(header), 0,
+                                   ctypes.byref(bits), None, 0)
+        gdi.SelectObject(mem, bmp)
+        buf = (ctypes.c_ubyte * (width * height * 4)).from_address(bits.value)
+        br, bgg, bb = _rgb(bg)
+        for index in range(width * height):
+            buf[index * 4 + 0] = bb
+            buf[index * 4 + 1] = bgg
+            buf[index * 4 + 2] = br
+            buf[index * 4 + 3] = 255
+        gdi.SetBkMode(mem, 1)          # TRANSPARENT
+        fr, fg_, fb = _rgb(color)
+        gdi.SetTextColor(mem, (fb << 16) | (fg_ << 8) | fr)
+        gdi.TextOutW(mem, pad, pad, text, len(text))
+
+        raw = bytes(buf)
+        # 找到墨迹包围盒，顺便记下左边留白，贴到 Label 上时和浏览器对得齐
+        x0, y0, x1, y1 = width, height, -1, -1
+        for y in range(height):
+            row = y * width * 4
+            for x in range(width):
+                offset = row + x * 4
+                if (raw[offset] != bb or raw[offset + 1] != bgg or
+                        raw[offset + 2] != br):
+                    if x < x0:
+                        x0 = x
+                    if x > x1:
+                        x1 = x
+                    if y < y0:
+                        y0 = y
+                    if y > y1:
+                        y1 = y
+        result = None
+        if x1 >= 0:
+            out_w = x1 - x0 + 1
+            out_h = y1 - y0 + 1
+            data = bytearray()
+            for y in range(y0, y1 + 1):
+                row = y * width * 4
+                for x in range(x0, x1 + 1):
+                    offset = row + x * 4
+                    data.extend((raw[offset + 2], raw[offset + 1], raw[offset]))
+            image = tk.PhotoImage(
+                data=base64.b64encode(_rgb_png(out_w, out_h, bytes(data)))
+                .decode("ascii"))
+            result = (image, x0, out_h)
+
+        gdi.DeleteObject(ctypes.c_void_p(font & 0xFFFFFFFF))
+        gdi.DeleteObject(ctypes.c_void_p(bmp & 0xFFFFFFFF))
+        gdi.DeleteDC(ctypes.c_void_p(mem & 0xFFFFFFFF))
+        user.ReleaseDC(None, ctypes.c_void_p(screen & 0xFFFFFFFF))
+    except Exception:
+        result = None
+    _GDI_TITLE_CACHE[key] = result
+    return result
+
+
+class TitleLabel(tk.Label):
+    """自绘标题：灰度抗锯齿 + 按设计稿行高落位。
+
+    configure(fg=...) 和 configure(text=...) 照常能用，内部会重新出图；
+    换成非衬线小字（空态那句提示）时自动退回普通文字 Label。
+    """
+
+    def __init__(self, master, text, color, bg, pixels, **kwargs):
+        self._text = text
+        self._color = color
+        self._bg = bg
+        self._pixels = pixels
+        self._photo = None
+        self._plain_font = None
+        tk.Label.__init__(self, master, bg=bg, bd=0, highlightthickness=0,
+                          padx=0, pady=0, anchor="w",
+                          font=_font(pixels * 72.0 / 96.0, None, FONT_ROLE_DISPLAY),
+                          **kwargs)
+        self._render()
+
+    def _render(self):
+        if self._plain_font is not None:
+            tk.Label.configure(self, image="", text=self._text,
+                               fg=self._color, font=self._plain_font, padx=0)
+            return
+        got = _gdi_title_photo(self._text, _ui_font_display or _ui_font_family,
+                               self._pixels, self._color, self._bg)
+        if got is None:
+            tk.Label.configure(self, text=self._text, fg=self._color,
+                               font=_font(self._pixels * 72.0 / 96.0, None,
+                                          FONT_ROLE_DISPLAY))
+            self._photo = None
+            return
+        image, left, _ = got
+        self._photo = image
+        tk.Label.configure(self, image=image, text="", padx=left)
+
+    def configure(self, cnf=None, **kw):
+        changed = False
+        if "fg" in kw:
+            self._color = kw.pop("fg")
+            changed = True
+        if "text" in kw:
+            self._text = kw.pop("text")
+            changed = True
+        if "font" in kw:
+            spec = kw.pop("font")
+            plain = None if spec is None else tuple(spec)
+            if plain is not None and len(plain) >= 2 and plain[1] == -self._pixels:
+                plain = None
+            self._plain_font = plain
+            changed = True
+        if "bg" in kw:
+            self._bg = kw["bg"]
+            changed = True
+        if changed:
+            self._render()
+        if cnf or kw:
+            tk.Label.configure(self, cnf, **kw)
+
+    config = configure
 
 
 class NavItem(_BASE_CANVAS):
@@ -3386,8 +3588,13 @@ class NavItem(_BASE_CANVAS):
 
         if under is None:
             under = _under_of(master, Theme.SIDEBAR)
-        self._font = tkfont.Font(family=_ui_font_family or "TkDefaultFont",
-                                 size=font_size)
+        self._font = tkfont.Font(
+            family=_ui_font_family or "TkDefaultFont",
+            size=-max(1, int(round(font_size * 96.0 / 72.0))))
+        # 选中态在设计稿里是 600 字重，Tk 只有 400/700 两档，直接用 bold 那一档
+        self._font_bold = tkfont.Font(
+            family=_ui_font_family or "TkDefaultFont",
+            size=-max(1, int(round(font_size * 96.0 / 72.0))), weight="bold")
         _BASE_CANVAS.__init__(self, master, width=width, height=height,
                               bg=under, highlightthickness=0, bd=0,
                               cursor="hand2", **kwargs)
@@ -3482,162 +3689,25 @@ class NavItem(_BASE_CANVAS):
         height = int(self.cget("height"))
         active_k = max(0.0, min(1.0, self._active_k))
         hover_k = max(0.0, min(1.0, self._hover_k))
-        fill = _mix(self.under, Theme.NAV_HOVER, hover_k)
+        fill = _mix(Theme.NAV_HOVER, self.under, hover_k)
         if active_k > 0:
-            fill = _mix(fill, Theme.NAV_ON, active_k)
+            fill = _mix(Theme.NAV_ON, fill, active_k)
         image = _rounded_photo(self._width, height, self.radius, fill, self.under)
         if image is not None:
             self.create_image(0, 0, image=image, anchor="nw")
             self._keep.append(image)
 
+        color = _mix(Theme.TEXT, Theme.MUTED, hover_k)
         if active_k > 0:
-            bar_h = max(2, int(round(height * 0.52 * active_k)))
-            top = (height - bar_h) / 2.0
-            bar = _rounded_photo(3, bar_h, 1, Theme.ACCENT, fill)
-            if bar is not None:
-                self.create_image(0, top, image=bar, anchor="nw")
-                self._keep.append(bar)
-
-        color = _mix(Theme.MUTED, Theme.TEXT, max(active_k, hover_k))
+            color = _mix(Theme.ACCENT, color, active_k)
+        font = self._font_bold if active_k >= 0.5 else self._font
         _draw_named_icon(self, self.icon, 13, (height - 17) / 2.0, 17, color,
                          1.5, bg=fill)
         self.create_text(40, height / 2.0, text=self.label, anchor="w",
-                         fill=color, font=self._font)
+                         fill=color, font=font)
 
 
-def _hairline(parent, color=None):
-    """1px 分隔线。0 高度 Frame 在部分 Tk 版本上会消失，所以用 height=1。"""
-    return tk.Frame(parent, bg=color or Theme.HAIRLINE, height=1)
-
-
-class AppearanceTile(_BASE_CANVAS):
-    """一张「界面长这样」的预览片，点它就把系统切到这种明暗。
-
-    文字说不清「深色到底长什么样」，所以直接把一个小窗口画出来：浅色那张
-    白卡灰底，深色那张深灰卡黑底，选中时外面套一圈系统蓝。
-    """
-
-    PREVIEW = {
-        "light": {"screen": "#E9E9EE", "card": "#FFFFFF", "line": "#E6E6EC",
-                  "bar": "#D7D7DF", "text": "#1D1D1F"},
-        "dark": {"screen": "#141416", "card": "#2C2C2E", "line": "#3A3A3E",
-                 "bar": "#4A4A50", "text": "#F5F5F7"},
-    }
-    LABELS = {"light": u"浅色", "dark": u"深色"}
-
-    def __init__(self, master, mode, command, active=False, under=None,
-                 width=360, height=224, **kwargs):
-        if under is None:
-            under = _under_of(master, Theme.BG)
-        _BASE_CANVAS.__init__(self, master, width=width, height=height,
-                              bg=under, highlightthickness=0, bd=0,
-                              cursor="hand2", **kwargs)
-        self.mode = mode
-        self.command = command
-        self.active = bool(active)
-        self.under = under
-        self._height = height
-        self._width = width
-        self.hover = False
-        self._keep = []
-        self.bind("<Enter>", self._on_enter)
-        self.bind("<Leave>", self._on_leave)
-        self.bind("<Button-1>", lambda event: self.command(self.mode))
-        self._render()
-
-    def set_active(self, active):
-        if bool(active) == self.active:
-            return
-        self.active = bool(active)
-        self._render()
-
-    def _on_enter(self, event=None):
-        self.hover = True
-        self._render()
-
-    def _on_leave(self, event=None):
-        self.hover = False
-        self._render()
-
-    def _on_resize(self, event):
-        if event.width > 1:
-            self._width = event.width
-            self._render()
-
-    def _rect(self, x, y, width, height, radius, fill, under, border=None,
-              border_w=1):
-        """贴一张圆角矩形，可选描边。"""
-        width, height = int(width), int(height)
-        if width < 2 or height < 2:
-            return
-        photo = _rounded_photo(width, height, radius, fill, under,
-                               border=border, border_w=border_w)
-        if photo is not None:
-            self.create_image(x, y, image=photo, anchor="nw")
-            self._keep.append(photo)
-
-    def _render(self):
-        self.delete("all")
-        self._keep = []
-        colors = self.PREVIEW[self.mode]
-        width, height = self._width, self._height
-
-        # 外圈：选中时是系统蓝，鼠标悬停时是淡蓝，平时是细描边
-        # 描边粗细固定 2px：选中时变粗会让白卡往里缩 2px，
-        # 两张并排放着就能看出"点一下变小了"
-        if self.active:
-            ring = Theme.ACCENT
-        elif self.hover:
-            ring = Theme.ACCENT_SOFT
-        else:
-            ring = Theme.BORDER
-        weight = 2
-        self._rect(0, 0, width, height - 1, 18, Theme.CARD, self.under,
-                   border=ring, border_w=weight)
-
-        # 屏幕：一张缩小版的桌面，里面放一个迷你窗口
-        top, bottom = 10, height - 46
-        self._rect(10, top, width - 20, bottom - top, 12, colors["screen"],
-                   self.under)
-        wx = 40
-        wy = top + 26
-        ww = width - 80
-        wh = bottom - top - 56
-        self._rect(wx, wy, ww, wh, 10, colors["card"], colors["screen"])
-
-        dot_y = wy + 14
-        first_dot = {"light": "#FF5F57", "dark": "#5A5A60"}[self.mode]
-        for index, color in enumerate((first_dot, "#FEBC2E", "#28C840")):
-            cx = wx + 15 + index * 10
-            self.create_oval(cx - 3, dot_y - 3, cx + 3, dot_y + 3,
-                             fill=color, outline=color)
-        self.create_line(wx + 10, dot_y + 11, wx + ww - 10, dot_y + 11,
-                         fill=colors["line"])
-
-        # 两条列表项：第一条是选中态（系统蓝），第二条是普通行
-        row_top = dot_y + 20
-        row_h = max(10, (wh - (row_top - wy) - 16) // 2 - 4)
-        self._rect(wx + 10, row_top, ww - 20, row_h, 7,
-                   _mix(Theme.ACCENT, colors["card"], 0.24), colors["card"])
-        self._rect(wx + 10, row_top + row_h + 8, ww - 20, row_h, 7,
-                   colors["line"], colors["card"])
-
-        # 选中图标：右上角一个蓝色圆 + 白色对勾
-        if self.active:
-            cx, cy = width - 22, 24
-            self.create_oval(cx - 9, cy - 9, cx + 9, cy + 9,
-                             fill=Theme.ACCENT, outline=Theme.ACCENT)
-            self.create_line(cx - 4, cy + 0.2, cx - 1.2, cy + 3.2,
-                             cx + 4.4, cy - 3.2, fill="#ffffff", width=1.9,
-                             capstyle="round", joinstyle="round")
-
-        label_color = Theme.TEXT if self.active else Theme.MUTED
-        self.create_text(width / 2.0, height - 25, text=self.LABELS[self.mode],
-                         fill=label_color, font=_font(11, "bold"))
-
-
-
-def set_titlebar_dark(root, dark):
+def set_titlebar_dark(root, dark, immediate=False):
     """让系统标题栏和界面同色，整块窗口从上到下连成一片。
 
     两件事：
@@ -3712,283 +3782,72 @@ def set_titlebar_dark(root, dark):
             pass
 
     try:
-        root.after(30, apply)
+        if immediate:
+            apply(10)
+        else:
+            root.after(30, apply)
     except Exception:
         pass
 
 
-ICON_TAG = "v26"
-BRAND_ICON_SIZES = (16, 32, 48, 64, 128, 256)
+def _resize_png_rgba(rgba, src_w, src_h, dst_w, dst_h):
+    """把 RGBA 位图平滑缩放到目标尺寸（双线性，按 alpha 预乘）。
 
-
-def _icon_gradient(tx, ty):
-    """图标底色：左上亮蓝 → 右下深蓝的对角渐变，像有一束光从左上打下来。"""
-    head = (98, 172, 255)
-    tail = (4, 70, 208)
-    t = min(1.0, max(0.0, tx * 0.42 + ty * 0.58))
-    return tuple(int(head[i] + (tail[i] - head[i]) * t + 0.5) for i in range(3))
-
-
-def _icon_lens_lines(pr, pg, pb, dx, dy, inner, line_w, line_gap, fracs):
-    """镜片里的三行字：左对齐、长短不一，像一页正文。
-
-    居中且等比缩短会被看成「≡」那种菜单图标，所以左边缘对齐、
-    末行短一截。
+    侧栏签名只有 128×46 的源图，直接放大到 172 宽才不会在侧栏里显得小；
+    预乘 alpha 是为了深色模式下白墨四周不出现一圈黑边。
     """
-    start = -inner * 0.62
-    top = -line_gap
-    for index, frac in enumerate(fracs):
-        cy_line = top + index * line_gap
-        if abs(dy - cy_line) <= line_w / 2.0:
-            if start <= dx <= start + inner * frac:
-                pr = int(pr + (255 - pr) * 0.94 + 0.5)
-                pg = int(pg + (255 - pg) * 0.94 + 0.5)
-                pb = int(pb + (255 - pb) * 0.94 + 0.5)
-                break
-    return pr, pg, pb
-
-
-def _icon_rgba(size):
-    """画一枚图标：连续曲率方底 + 对角蓝渐变 + 白框放大镜。
-
-    镜片是「深色玻璃」而不是挖空：镜片压暗、左上留一道斜光，套一圈白环，
-    小尺寸下也有层次，不会糊成一团白。
-    逐像素算覆盖率（形状边缘、圆环内外、手柄两端），不依赖 Pillow，
-    Win7 自带的老 Tk 也能跑。
-
-    圆角走界面同一套公式 dx = r - r*(1-((r-dy)/r)^n)^(1/n)；
-    写成 r*(1-(dy/r)^n)^(1/n) 会把四个角挖成向内凹的弧形。
-    """
-    n = 2.2
-    radius = size * 0.235
-    r_int = max(1, int(round(radius)))
-    cover_m = _corner_coverage(r_int, n, samples=24)
-    radius = float(r_int)
-
-    # 镜片与手柄的几何，按 256 的画布比例缩放
-    k = size / 256.0
-    cx, cy, outer, ring = 108 * k, 104 * k, 56 * k, 22 * k
-    inner = outer - ring
-    hx1, hy1, hx2, hy2 = 146 * k, 142 * k, 186 * k, 182 * k
-    handle_w = 26 * k
-    sx, sy = hx2 - hx1, hy2 - hy1
-    span = sx * sx + sy * sy
-    edge = outer + 0.5
-    hole = inner - 0.5
-    half_handle = handle_w / 2.0 + 0.5
-
-    # 镜片里的"正文"只在够大的尺寸上画：16/32 那点像素放三行线只会糊成一块
-    lines = size >= 48
-    line_fracs = (1.14, 1.14, 0.70)
-    line_gap = inner * 0.36
-    line_w = max(1.2, size * 0.019)
-
-    out = bytearray(size * size * 4)
-    for y in range(size):
-        # 角部区域的覆盖率查表（左上角），上下镜像
-        if y < r_int:
-            row_cover = cover_m[y]
-        elif y >= size - r_int:
-            row_cover = cover_m[size - 1 - y]
+    out = bytearray(dst_w * dst_h * 4)
+    for y in range(dst_h):
+        fy = (y + 0.5) * src_h / float(dst_h) - 0.5
+        if fy < 0:
+            y0 = y1 = 0
+            wy = 0.0
         else:
-            row_cover = None
-        ty = y / float(max(1, size - 1))
-        row = y * size * 4
-        py = y + 0.5
-        for x in range(size):
-            if row_cover is not None:
-                if x < r_int:
-                    cover = row_cover[x]
-                elif x >= size - r_int:
-                    cover = row_cover[size - 1 - x]
-                else:
-                    cover = 1.0
+            y0 = int(fy)
+            if y0 >= src_h:
+                y0 = y1 = src_h - 1
+                wy = 0.0
             else:
-                cover = 1.0
-            if cover <= 0.0:
-                continue
-            if cover > 1.0:
-                cover = 1.0
-
-            px = x + 0.5
-            pr, pg, pb = _icon_gradient(x / float(max(1, size - 1)), ty)
-
-            # 顶部一层柔光，方底不会像一块死板的纯色
-            sheen = 0.11 * max(0.0, 1.0 - ty / 0.6)
-            if sheen > 0.001:
-                pr = int(pr + (255 - pr) * sheen + 0.5)
-                pg = int(pg + (255 - pg) * sheen + 0.5)
-                pb = int(pb + (255 - pb) * sheen + 0.5)
-
-            dx, dy = px - cx, py - cy
-            dist = math.sqrt(dx * dx + dy * dy)
-
-            white = 0.0
-            if hole <= dist <= edge:
-                white = min(1.0, min(dist - hole, edge - dist))
-
-            # 手柄：点到线段的距离
-            if span > 0:
-                t = ((px - hx1) * sx + (py - hy1) * sy) / span
-                t = max(0.0, min(1.0, t))
-                hx = hx1 + sx * t
-                hy = hy1 + sy * t
-                hd = math.sqrt((px - hx) ** 2 + (py - hy) ** 2)
-                if hd < half_handle:
-                    white = max(white, min(1.0, half_handle - hd))
-
-            if white > 0.0:
-                pr = int(pr + (255 - pr) * white + 0.5)
-                pg = int(pg + (255 - pg) * white + 0.5)
-                pb = int(pb + (255 - pb) * white + 0.5)
-            elif dist < hole:
-                # 镜片：压暗当玻璃底，里面放几行"正文"
-                pr = int(pr * 0.66 + 0.5)
-                pg = int(pg * 0.68 + 0.5)
-                pb = int(pb * 0.80 + 0.5)
-                if lines:
-                    pr, pg, pb = _icon_lens_lines(
-                        pr, pg, pb, dx, dy, inner,
-                        line_w, line_gap, line_fracs)
-                band = -(dx + dy) / max(1.0, inner * 1.5)
-                if band > 0.72:
-                    glow = min(0.16, (band - 0.72) * 0.4)
-                    pr = int(pr + (255 - pr) * glow + 0.5)
-                    pg = int(pg + (255 - pg) * glow + 0.5)
-                    pb = int(pb + (255 - pb) * glow + 0.5)
-
-            index = row + x * 4
-            out[index] = pr
-            out[index + 1] = pg
-            out[index + 2] = pb
-            out[index + 3] = int(cover * 255 + 0.5)
+                y1 = min(src_h - 1, y0 + 1)
+                wy = fy - y0
+        for x in range(dst_w):
+            fx = (x + 0.5) * src_w / float(dst_w) - 0.5
+            if fx < 0:
+                x0 = x1 = 0
+                wx = 0.0
+            else:
+                x0 = int(fx)
+                if x0 >= src_w:
+                    x0 = x1 = src_w - 1
+                    wx = 0.0
+                else:
+                    x1 = min(src_w - 1, x0 + 1)
+                    wx = fx - x0
+            corners = (
+                ((y0 * src_w + x0) * 4, (1 - wx) * (1 - wy)),
+                ((y0 * src_w + x1) * 4, wx * (1 - wy)),
+                ((y1 * src_w + x0) * 4, (1 - wx) * wy),
+                ((y1 * src_w + x1) * 4, wx * wy),
+            )
+            alpha = 0.0
+            red = green = blue = 0.0
+            for base, weight in corners:
+                a = rgba[base + 3] / 255.0
+                alpha += a * weight
+                red += rgba[base] * a * weight
+                green += rgba[base + 1] * a * weight
+                blue += rgba[base + 2] * a * weight
+            offset = (y * dst_w + x) * 4
+            if alpha > 0:
+                out[offset] = max(0, min(255, int(red / alpha + 0.5)))
+                out[offset + 1] = max(0, min(255, int(green / alpha + 0.5)))
+                out[offset + 2] = max(0, min(255, int(blue / alpha + 0.5)))
+            out[offset + 3] = max(0, min(255, int(alpha * 255 + 0.5)))
     return out
 
 
-def _icon_downsample(rgba, size, factor):
-    """整数倍降采样：每个目标像素取 factor×factor 的平均，边缘才干净。"""
-    target = size // factor
-    out = bytearray(target * target * 4)
-    area = float(factor * factor)
-    for ty in range(target):
-        for tx in range(target):
-            acc = [0, 0, 0, 0]
-            for sy in range(factor):
-                base = ((ty * factor + sy) * size + tx * factor) * 4
-                for sx in range(factor):
-                    off = base + sx * 4
-                    acc[0] += rgba[off]
-                    acc[1] += rgba[off + 1]
-                    acc[2] += rgba[off + 2]
-                    acc[3] += rgba[off + 3]
-            off = (ty * target + tx) * 4
-            out[off] = int(acc[0] / area)
-            out[off + 1] = int(acc[1] / area)
-            out[off + 2] = int(acc[2] / area)
-            out[off + 3] = int(acc[3] / area)
-    return out
-
-
-def _icon_frame(size, supersample=4):
-    """按目标尺寸出图。小尺寸先放大画再缩回来，缩放时自然抗锯齿。"""
-    if supersample > 1 and size * supersample <= 768:
-        big = size * supersample
-        return _icon_downsample(_icon_rgba(big), big, supersample)
-    return _icon_rgba(size)
-
-
-def _png_bytes(size, rgba):
-    def chunk(tag, data):
-        return (struct.pack(">I", len(data)) + tag + data +
-                struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff))
-    raw = bytearray()
-    for y in range(size):
-        raw.append(0)
-        raw.extend(rgba[y * size * 4:(y + 1) * size * 4])
-    header = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) +
-            chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b""))
-
-
-def _dib_bytes(size, rgba):
-    """ICO 里的位图帧：BITMAPINFOHEADER + 自下而上的 BGRA + 全零 AND 掩码。
-
-    通道顺序必须是 BGRA。用 LoadImage + DrawIconEx 把两种写法各画一遍采样确认：
-    按 RGBA 写，Windows 读出来是橙底（红蓝对调）；按 BGRA 写才是蓝底。
-    """
-    header = struct.pack("<IiiHHIIiiII", 40, size, size * 2, 1, 32, 0,
-                         size * size * 4, 0, 0, 0, 0)
-    body = bytearray(size * size * 4)
-    for y in range(size):
-        src = (size - 1 - y) * size * 4
-        dst = y * size * 4
-        for x in range(size):
-            s = src + x * 4
-            d = dst + x * 4
-            body[d] = rgba[s + 2]
-            body[d + 1] = rgba[s + 1]
-            body[d + 2] = rgba[s]
-            body[d + 3] = rgba[s + 3]
-    mask_row = ((size + 31) // 32) * 4
-    return header + bytes(body) + b"\x00" * (mask_row * size)
-
-
-def _ico_blob(frames):
-    """把 (尺寸, DIB 数据) 列表拼成一个 .ico。"""
-    head = struct.pack("<HHH", 0, 1, len(frames))
-    offset = 6 + 16 * len(frames)
-    entries = b""
-    blob = b""
-    for size, data in frames:
-        entries += struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32,
-                               len(data), offset)
-        offset += len(data)
-        blob += data
-    return head + entries + blob
-
-
-def _ico_bytes(sizes):
-    frames = []
-    for size in sizes:
-        frames.append((size, _dib_bytes(size, _icon_frame(size))))
-    return _ico_blob(frames)
-
-
-def _resize_rgba(rgba, source, target):
-    """方图缩放到目标边长，盒式平均。只在缺对应尺寸的预渲染图时兜底。"""
-    out = bytearray(target * target * 4)
-    scale = float(source) / target
-    for y in range(target):
-        y0 = int(y * scale)
-        y1 = min(source, max(y0 + 1, int((y + 1) * scale)))
-        for x in range(target):
-            x0 = int(x * scale)
-            x1 = min(source, max(x0 + 1, int((x + 1) * scale)))
-            acc = [0, 0, 0, 0]
-            count = 0
-            for sy in range(y0, y1):
-                base = sy * source * 4
-                for sx in range(x0, x1):
-                    index = base + sx * 4
-                    alpha = rgba[index + 3]
-                    acc[0] += rgba[index] * alpha
-                    acc[1] += rgba[index + 1] * alpha
-                    acc[2] += rgba[index + 2] * alpha
-                    acc[3] += alpha
-                    count += 1
-            if not count:
-                continue
-            total_alpha = acc[3] or 1
-            offset = (y * target + x) * 4
-            out[offset] = acc[0] // total_alpha
-            out[offset + 1] = acc[1] // total_alpha
-            out[offset + 2] = acc[2] // total_alpha
-            out[offset + 3] = acc[3] // count
-    return out
-
-
-def _wordmark_photo(under):
-    """侧栏左上角的手写签名。
+def _wordmark_photo(under, width=172):
+    """侧栏顶部的手写签名。
 
     浅色用黑墨、深色换米白墨，红笔两种底色下都保留；两枚都在构建时渲染好，
     运行时按当前明暗取用，并按侧栏底色做 alpha 合成。
@@ -3997,7 +3856,7 @@ def _wordmark_photo(under):
     path = ASSET_DIR / ("wordmark-%s.png" % variant)
     if not path.is_file():
         return None
-    key = ("wordmark-%s" % variant, under)
+    key = ("wordmark-%s-%d" % (variant, width), under)
     owner = getattr(tk, "_default_root", None)
     if _ASSET_PHOTO_OWNER[0] is not owner:
         _ASSET_PHOTO_CACHE.clear()
@@ -4006,53 +3865,57 @@ def _wordmark_photo(under):
     if cached is not None:
         return cached
     try:
-        width, height, rgba = _decode_png(path.read_bytes())
+        src_w, src_h, rgba = _decode_png(path.read_bytes())
     except Exception:
         return None
-    return _tint_exact("wordmark-%s" % variant, width,
-                       (width, height, rgba), "#000000", under, False, key)
-
-
-def _brand_rgba(variant, size):
-    """按明暗取品牌图标位图。
-
-    源文件由 dev/build_app_icons.py 从 SVG 预渲染成各尺寸 PNG，这里 1:1 取用，
-    曲线边缘才不会糊。文件缺失时退回老的自绘图标，至少界面上还有个图标。
-    """
-    for candidate in (size, 64, 128, 256, 48, 32, 24, 16):
-        path = ASSET_DIR / ("appicon-%s_%d.png" % (variant, candidate))
-        if not path.is_file():
-            continue
-        try:
-            width, height, rgba = _decode_png(path.read_bytes())
-        except Exception:
-            continue
-        if width == size and height == size:
-            return rgba
-        if width == height and width > 0:
-            return _resize_rgba(rgba, width, size)
-    return _icon_frame(size)
+    # 裁掉透明留白再居中：原图右侧留白比左侧多，按整张图居中会显得偏左、也显小
+    min_x, min_y, max_x, max_y = src_w, src_h, -1, -1
+    for y in range(src_h):
+        row = y * src_w * 4
+        for x in range(src_w):
+            if rgba[row + x * 4 + 3] > 8:
+                if x < min_x:
+                    min_x = x
+                if x > max_x:
+                    max_x = x
+                if y < min_y:
+                    min_y = y
+                if y > max_y:
+                    max_y = y
+    if max_x < min_x or max_y < min_y:
+        return None
+    ink_w = max_x - min_x + 1
+    ink_h = max_y - min_y + 1
+    cropped = bytearray(ink_w * ink_h * 4)
+    for y in range(ink_h):
+        src_row = (min_y + y) * src_w * 4
+        dst_row = y * ink_w * 4
+        for x in range(ink_w):
+            base = src_row + (min_x + x) * 4
+            cropped[dst_row + x * 4:dst_row + x * 4 + 4] = rgba[base:base + 4]
+    pad = 6
+    target_w = max(1, int(width))
+    inner_w = max(1, target_w - pad * 2)
+    inner_h = max(1, int(round(ink_h * inner_w / float(ink_w))))
+    scaled = _resize_png_rgba(cropped, ink_w, ink_h, inner_w, inner_h)
+    canvas_w = target_w
+    canvas_h = inner_h + pad * 2
+    canvas = bytearray(canvas_w * canvas_h * 4)
+    for y in range(inner_h):
+        src_start = y * inner_w * 4
+        dst_start = ((pad + y) * canvas_w + pad) * 4
+        canvas[dst_start:dst_start + inner_w * 4] = scaled[src_start:src_start + inner_w * 4]
+    return _tint_exact("wordmark-%s-%d" % (variant, width), canvas_w,
+                       (canvas_w, canvas_h, canvas), "#000000", under, False, key)
 
 
 def _ensure_icon_files(variant="light"):
-    """把指定明暗的图标落到数据目录，返回 (png 路径, ico 路径)。
+    """返回预生成的品牌图标 (png 路径, ico 路径)。
 
-    任务栏图标要 .ico（带透明通道），Tk 的 iconbitmap 只认文件；窗口图标
-    用同一套生成的 PNG。文件名带明暗与版本号，换了设计重新生成即可。
+    由 dev/build_app_icons.py 在构建期生成，运行期直接读取，无需现解码现拼 ICO。
     """
-    png_path = DATA_DIR / ("app-%s-%s.png" % (ICON_TAG, variant))
-    ico_path = DATA_DIR / ("app-%s-%s.ico" % (ICON_TAG, variant))
-    try:
-        if not DATA_DIR.is_dir():
-            DATA_DIR.mkdir(parents=True, exist_ok=True)
-        if not png_path.is_file():
-            png_path.write_bytes(_png_bytes(256, _brand_rgba(variant, 256)))
-        if IS_WINDOWS and not ico_path.is_file():
-            frames = [(size, _dib_bytes(size, _brand_rgba(variant, size)))
-                      for size in BRAND_ICON_SIZES]
-            ico_path.write_bytes(_ico_blob(frames))
-    except Exception:
-        pass
+    png_path = ASSET_DIR / ("appicon-%s_256.png" % variant)
+    ico_path = ASSET_DIR / ("appicon-%s.ico" % variant)
     return (png_path if png_path.is_file() else None,
             ico_path if ico_path.is_file() else None)
 
@@ -4256,19 +4119,19 @@ def _setup_style():
     style.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
     style.configure("Treeview", background=Theme.CARD, fieldbackground=Theme.CARD,
                     foreground=Theme.TEXT, borderwidth=0, relief="flat",
-                    rowheight=Theme.ROW_H, font=_font(10))
+                    rowheight=38, font=_font(10))
     style.map("Treeview",
               background=[("selected", Theme.SELECT)],
               foreground=[("selected", Theme.SELECT_FG)])
     style.configure("Treeview.Heading", background=Theme.HEADING,
-                    foreground=Theme.MUTED, relief="flat", borderwidth=0,
-                    padding=(6, 10), font=_font(10), lightcolor=Theme.HEADING,
+                    foreground=Theme.FAINT, relief="flat", borderwidth=0,
+                    padding=(6, 8), font=_font(9), lightcolor=Theme.HEADING,
                     darkcolor=Theme.HEADING, bordercolor=Theme.HEADING)
     style.map("Treeview.Heading", background=[("active", Theme.HEADING)])
 
     style.configure("Side.Treeview", background=Theme.CARD, fieldbackground=Theme.CARD,
                     foreground=Theme.TEXT, borderwidth=0, relief="flat",
-                    rowheight=Theme.ROW_H - 4, font=_font(10))
+                    rowheight=32, font=_font(10))
     style.map("Side.Treeview",
               background=[("selected", Theme.SELECT)],
               foreground=[("selected", Theme.SELECT_FG)])
@@ -4379,7 +4242,8 @@ class SearchWindow:
     """
 
     PLACEHOLDER = u"搜索文件名、文件夹名或正文，例如：合同、2024 预算"
-    EMPTY_TEXT = u"输入关键词，搜索已索引的文件名、文件夹名和文档正文"
+    PLACEHOLDER_HERO = u"搜索文件、文件夹或正文"
+    EMPTY_TEXT = u"搜索你的本地文件"
     TIPS = (u"在结果上双击可打开文件；文件夹结果双击即进入该文件夹。\n"
             u"右键可复制完整路径。Ctrl+F 回到搜索框，Esc 清空，"
             u"F5 重建选中文件夹的索引。")
@@ -4400,7 +4264,7 @@ class SearchWindow:
                    u"在已索引的文件夹里搜文件名、文件夹名与正文，"
                    u"各级子目录都会扫到"),
         "theme": (u"系统外观",
-                  u"切换系统全局深浅色，所有应用与任务栏会立即跟随"),
+                  u"切换 Windows 的全局深浅色，任务栏和其他应用会跟随"),
         "settings": (u"设置",
                      u"索引库位置、占用与清理"),
     }
@@ -4421,9 +4285,11 @@ class SearchWindow:
         self._ready = False
         self._rebuild_queue = []
         self._pending_theme = ("", "search")
-        # 换主题时先建在一个没挂上去的容器里，建完再一次性换掉，
-        # 否则中途每一帧都会露出去一截空界面（看着就是灰影闪几下）
-        self._host = root
+        # 初始界面也放进独立的 stage 容器里，换主题时新 stage 可以直接 place
+        # 在旧 stage 底下完成全部布局与 RoundPanel 绘制，最后一次 lift() 原子翻面。
+        self._active_stage = tk.Frame(root, bg=Theme.BG)
+        self._active_stage.place(x=0, y=0, relwidth=1, relheight=1)
+        self._host = self._active_stage
         self._stage = None
         self._queued_mode = None
 
@@ -4439,12 +4305,13 @@ class SearchWindow:
         mode = saved.get("mode") or saved.get("theme") or "light"
 
         root.title(u"%s" % APP_NAME)
-        root.geometry("1180x760")
+        root.geometry("1180x720")
         root.minsize(1020, 660)
         resolve_ui_font(root)
         Theme.apply("mac", mode)
         _setup_style()
         root.configure(bg=Theme.BG)
+        self._active_stage.configure(bg=Theme.BG)
         # 图标有浅色 / 深色两枚，跟着窗口明暗换。标题栏颜色本来就跟着窗口
         # 明暗走，图标跟同一路信号，才不会出现深色图标贴在浅色标题栏上。
         # Windows 只走 ICO：任务栏和 Alt+Tab 只认 WM_SETICON 这个口，
@@ -4468,7 +4335,7 @@ class SearchWindow:
 
         self._poll_id = root.after(120, self.poll_queue)
         root.protocol("WM_DELETE_WINDOW", self.on_close)
-        self.entry.focus_set()
+        self.hero_entry.focus_set()
         if self.store.needs_reindex():
             self.update_status(u"索引结构已更新：需要重建一次才能搜到文件夹名")
             root.after(900, self._prompt_reindex)
@@ -4493,7 +4360,7 @@ class SearchWindow:
 
         self.content = tk.Frame(self._host, bg=Theme.BG)
         self.content.pack(side="left", fill="both", expand=True,
-                          padx=(34, 26), pady=(18, 18))
+                          padx=(32, 32), pady=(26, 24))
         # 页面容器：place 铺满时用的是宿主控件自身的尺寸，不含 pack 的 padx/pady。
         # 直接铺在 content 上会把 34/26 的留白吃掉，输入框右端就顶到窗口边缘，
         # 圆角被切掉——之前"这里不是圆角"就是这么来的。
@@ -4509,12 +4376,17 @@ class SearchWindow:
     def _stack_pages(self):
         """三页同时铺在内容区，靠 z 序决定谁在上面。
 
-        之前用 pack/pack_forget 切换，中间会有一帧露出内容区底色，
-        看起来就是"切页闪一下"——像卡顿，其实是重绘时序问题。
+        全部常驻 place 后，切页只需 frame.lift()，不触发 place_forget/place
+        引起的几何重排与 RoundPanel 重绘；最小化恢复时由 RoundPanel._drawn_key
+        缓存直接跳过重绘。
         """
         current = self.pages.get(self.page) or next(iter(self.pages.values()))
+        for frame in self.pages.values():
+            try:
+                frame.place(x=0, y=0, relwidth=1, relheight=1)
+            except Exception:
+                pass
         try:
-            current.place(x=0, y=0, relwidth=1, relheight=1)
             current.lift()
         except Exception:
             pass
@@ -4523,13 +4395,15 @@ class SearchWindow:
         self._build_menu()
         self.refresh_folders()
         self._reset_results()
+        self._enter_empty_state()
         self._show_empty(self.EMPTY_TEXT)
         self._render_recent()
         self._sync_recent_visibility()
         self.update_status(u"就绪")
         self._refresh_theme_page()
         self._refresh_settings()
-        self.show_page(self.page, focus=False)
+        if self._stage is None:
+            self.show_page(self.page, focus=False)
         self._ready = True
 
     def _build_all(self):
@@ -4544,32 +4418,53 @@ class SearchWindow:
         bar.pack_propagate(False)
         self.sidebar = bar
 
-        head = tk.Frame(bar, bg=Theme.SIDEBAR, padx=22, pady=0)
-        head.pack(side="top", fill="x", pady=(24, 20))
-        # 手写签名做标识；贴图缺失时退回文字，至少不空着
-        logo = _wordmark_photo(Theme.SIDEBAR)
+        head = tk.Frame(bar, bg=Theme.SIDEBAR)
+        head.pack(side="top", fill="x", pady=(36, 26))
+        # 手写签名做标识；贴图缺失时退回文字，至少不空着。
+        # 居中对齐：签名放大了之后靠左会贴着窗口边，右侧空出一大块。
+        logo = _wordmark_photo(Theme.SIDEBAR, width=168)
         if logo is not None:
             mark = tk.Label(head, image=logo, bg=Theme.SIDEBAR, bd=0,
                             highlightthickness=0, padx=0, pady=0)
             mark.image = logo
-            mark.pack(anchor="w")
+            mark.pack(anchor="center")
         else:
             tk.Label(head, text=u"%s" % APP_NAME, bg=Theme.SIDEBAR, fg=Theme.TEXT,
-                     font=_font(13, "bold"), anchor="w").pack(fill="x")
+                     font=_font(15, "bold", FONT_ROLE_DISPLAY),
+                     anchor="center").pack(fill="x")
 
         nav = tk.Frame(bar, bg=Theme.SIDEBAR, padx=12)
         nav.pack(side="top", fill="x")
         for key, label, icon in self.PAGES:
             item = NavItem(nav, key, label, icon, self.show_page,
-                           height=36, font_size=10, under=Theme.SIDEBAR)
-            item.pack(fill="x", pady=2)
+                           height=38, font_size=9, under=Theme.SIDEBAR)
+            item.pack(fill="x", pady=1)
             self.nav_items[key] = item
 
         foot = tk.Frame(bar, bg=Theme.SIDEBAR, padx=12, pady=18)
         foot.pack(side="bottom", fill="x")
+        # 一行小字把「不联网」说清楚，放在明暗开关上面，不抢导航的注意力。
+        # 用 Canvas 画：RoundPanel 的 Canvas 请求宽度是 378，放进侧栏会被撑满，
+        # 胶囊就变成一根横贯侧栏的长条。
+        import tkinter.font as tkfont
+        text = u"仅本机 · 不联网"
+        font = _font(8.25)
+        text_w = tkfont.Font(font=font).measure(text)
+        badge_w = 10 + 12 + 6 + text_w + 10
+        badge_h = 26
+        badge = tk.Canvas(foot, width=badge_w, height=badge_h,
+                          bg=Theme.SIDEBAR, highlightthickness=0, bd=0)
+        badge.pack(anchor="center", pady=(0, 8))
+        self._pill(badge, 0, 0, badge_w, badge_h, Theme.CARD,
+                   border=Theme.BORDER)
+        _draw_named_icon(badge, "lock", 10, (badge_h - 12) / 2.0, 12,
+                         Theme.MUTED, 1.7, bg=Theme.CARD)
+        badge.create_text(10 + 12 + 6, badge_h / 2.0, text=text, anchor="w",
+                          fill=Theme.MUTED, font=font)
         self.seg_mode = Segmented(foot, self.MODE_OPTIONS, Theme.MODE,
-                                  self._switch_mode, height=28, padx=8,
-                                  under=Theme.SIDEBAR, icons=self.MODE_ICONS)
+                                  self._switch_mode, height=32, padx=8,
+                                  under=Theme.SIDEBAR, icons=self.MODE_ICONS,
+                                  border=Theme.BORDER)
         # 侧栏底部这个开关原来靠左，右边空出一大截，跟上面的导航项对不齐；
         # 居中之后左右留白相等，视觉上才站得住
         self.seg_mode.pack(anchor="center")
@@ -4579,19 +4474,22 @@ class SearchWindow:
     def _page_header(self, parent, key, trailing=None, subtitle=True):
         title, subtitle_text = self.PAGE_HEADERS[key]
         head = tk.Frame(parent, bg=Theme.BG)
-        head.pack(fill="x", pady=(0, 16))
+        head.pack(fill="x", pady=(0, 20))
         text = tk.Frame(head, bg=Theme.BG)
         text.pack(side="left", fill="x", expand=True)
-        title_label = tk.Label(text, text=title, bg=Theme.BG, fg=Theme.TEXT,
-                               font=_font(19, "bold", FONT_ROLE_DISPLAY),
-                               anchor="w")
-        title_label.pack(fill="x")
+        # 设计稿标题的 line-height 是 1.15（28px → 33px），Tk 用字体自带行高
+        # 会到 46px，整块内容跟着往下掉；这里把标题放进固定高度的槽里压回去。
+        title_slot = tk.Frame(text, bg=Theme.BG, height=33)
+        title_slot.pack(fill="x")
+        title_slot.pack_propagate(False)
+        title_label = TitleLabel(title_slot, title, Theme.TEXT, Theme.BG, 28)
+        title_label.pack(fill="both", expand=True)
         # 切页时标题从底色淡入，给换页一个"落下来"的落点，不至于硬切
         parent.title_label = title_label
         if subtitle:
             sub = tk.Label(text, text=subtitle_text, bg=Theme.BG, fg=Theme.MUTED,
-                           font=_font(10), anchor="w", justify="left")
-            sub.pack(fill="x", pady=(4, 0))
+                           font=_font(9), anchor="w", justify="left")
+            sub.pack(fill="x", pady=(7, 0))
             parent.subtitle_label = sub
         else:
             parent.subtitle_label = None
@@ -4604,221 +4502,407 @@ class SearchWindow:
     def show_page(self, key, focus=True):
         if key not in self.pages:
             return
-        if key != self.page:
-            self._fade_in_title(self.pages[key])
+        changed = (key != self.page)
         self.page = key
         self._last_page = key
         frame = self.pages[key]
-        # 三页同时 place 的话，窗口从后台切回前台时 Tk 要把三份内容都重画一遍，
-        # 看上去就是一块一块地刷出来。这里改成只留当前页可见；先铺新页、让 Tk
-        # 画完一帧，再摘旧页，中间不会露出底色。
-        try:
-            frame.place(x=0, y=0, relwidth=1, relheight=1)
-            frame.lift()
-            self.root.update_idletasks()
-        except Exception:
-            pass
-        for name, other in self.pages.items():
-            if name != key:
-                try:
-                    other.place_forget()
-                except Exception:
-                    pass
-        for name, item in self.nav_items.items():
-            item.set_active(name == key)
+        # 三页已全部 place，切页直接刷新数据 + 补齐首次未画的卡片 + lift()，
+        # 不做 place_forget，避免几何重排闪烁。
         if key == "theme":
             self._refresh_theme_page()
         elif key == "settings":
             self._refresh_settings()
-        elif key == "search" and focus:
-            self.entry.focus_set()
+        try:
+            if not frame.place_info():
+                frame.place(x=0, y=0, relwidth=1, relheight=1)
+            _flush_panels(frame)
+            frame.lift()
+        except Exception:
+            pass
+        for name, item in self.nav_items.items():
+            item.set_active(name == key)
+        if changed:
+            self._fade_in_title(frame)
+        if key == "search" and focus:
+            self._active_entry().focus_set()
 
     # ------------------------------------------------------------ 检索页
     def _build_search_page(self):
+        """检索页：结果态 = 页头 + 搜索框 + 工作区；空态只留工作区。
+
+        两态共用左侧文件夹卡，右侧在「结果卡」和「居中 hero」之间切换。
+        """
         page = tk.Frame(self.page_host, bg=Theme.BG)
+        # 状态文字不占版面，但保留控件给回归和状态回显使用
+        self.status = tk.Label(page, text=u"", bg=Theme.BG, fg=Theme.MUTED,
+                               font=_font(8))
+        self.search_state = "empty"
+        self.sel_index = None
+        self.hover_index = None
+        self.folder_index = None
+        self.folder_hover = None
+        self.visible_results = []
+        self.clear_buttons = []
+        self.fields = {}
+        self._row_keep = []
 
-        # 标题留在左上（桌面程序的读法起点），统计贴到同一行的右端：
-        # 两行字全堆在左上角才是"头重脚轻"的根源，一行两端就平衡了，
-        # 标题下面那句说明也去掉——占一整行，换不来什么信息。
-        def trailing(holder):
-            self.summary = tk.Label(holder, text="", bg=Theme.BG, fg=Theme.FAINT,
-                                    font=_font(10), anchor="e")
-            self.summary.pack(anchor="e", pady=(5, 0))
+        self.head_wrap = tk.Frame(page, bg=Theme.BG)
+        self.head_wrap.pack(fill="x")
+        self._build_search_head(self.head_wrap)
 
-        self._page_header(page, "search", trailing, subtitle=False)
+        self.workspace = tk.Frame(page, bg=Theme.BG)
+        self.workspace.pack(fill="both", expand=True, pady=(16, 0))
 
-        field_wrap = tk.Frame(page, bg=Theme.BG, height=40)
-        field_wrap.pack(fill="x")
-        field_wrap.pack_propagate(False)
-        # pad=1 是给描边留的一条缝：内层 Frame 是矩形，压在 0 上会把上下两条
-        # 1px 边框整条盖掉，只剩左右两端露着，看着就是"一半灰一半蓝"
-        self.field = RoundPanel(field_wrap, radius=Theme.RADIUS_FIELD,
-                                fill=Theme.FIELD, under=Theme.BG, pad=1,
-                                pad_x=Theme.RADIUS_FIELD,
-                                border=Theme.FIELD_BORDER, shadow=False)
-        self.field.pack(fill="both", expand=True)
+        self._build_folder_card(self.workspace)
 
-        box = self.field.inner
-        glass = tk.Canvas(box, width=18, height=18, bg=Theme.FIELD,
+        self.right_host = tk.Frame(self.workspace, bg=Theme.BG)
+        self.right_host.pack(side="left", fill="both", expand=True, padx=(16, 0))
+        self._build_results_card(self.right_host)
+        self._build_hero(self.right_host)
+        return page
+
+    def _build_search_head(self, parent):
+        head = tk.Frame(parent, bg=Theme.BG)
+        # 20px 里扣掉搜索框外面那 3px 光晕留白，视觉间距才和设计稿一样
+        head.pack(fill="x", pady=(0, 17))
+        title_slot = tk.Frame(head, bg=Theme.BG, height=33)
+        title_slot.pack(side="left", fill="both", expand=True)
+        title_slot.pack_propagate(False)
+        self.title_label = TitleLabel(
+            title_slot, u"文件检索", Theme.TEXT, Theme.BG, 28)
+        self.title_label.pack(fill="both", expand=True)
+        self.subtitle_label = None
+
+        metrics = tk.Frame(head, bg=Theme.BG)
+        metrics.pack(side="right", pady=(8, 0))
+        self.metrics = {}
+        for key, caption in (("docs", u"文档"), ("dirs", u"文件夹"),
+                             ("size", u"")):
+            group = tk.Frame(metrics, bg=Theme.BG)
+            group.pack(side="left", padx=(18, 0))
+            value = tk.Label(group, text=u"0", bg=Theme.BG, fg=Theme.TEXT,
+                             font=_font(10.5, "bold"))
+            value.pack(side="left")
+            if caption:
+                tk.Label(group, text=caption, bg=Theme.BG, fg=Theme.MUTED,
+                         font=_font(8)).pack(side="left", padx=(4, 0))
+            self.metrics[key] = value
+
+        self._build_searchbar(parent, 48, "top_entry", keycap=True)
+        self.top_entry.bind("<Return>", lambda event: self.run_search())
+        self.top_entry.bind(
+            "<KeyRelease>",
+            lambda event: (self.schedule_search(event),
+                           self._sync_clear_button()))
+        self.top_entry.bind("<Down>", self._jump_to_results)
+
+    def _build_searchbar(self, parent, height, attr, keycap=False,
+                         placeholder=False, pady=(0, 0),
+                         placeholder_text=None):
+        # 外面多留 3px 给聚焦光晕：设计稿是 1px 强调色描边 + 3px 淡蓝外圈，
+        # 不是一条硬邦邦的深蓝线。
+        wrap = tk.Frame(parent, bg=Theme.BG, height=height + 6)
+        wrap.pack(fill="x", pady=pady)
+        wrap.pack_propagate(False)
+        glow = tk.Canvas(wrap, bg=Theme.BG, highlightthickness=0, bd=0)
+        glow.pack(fill="both", expand=True)
+        field = RoundPanel(glow, radius=14, fill=Theme.FIELD, under=Theme.BG,
+                           pad=1, pad_x=14, border=Theme.FIELD_BORDER,
+                           shadow=False)
+        field_win = glow.create_window(3, 3, anchor="nw", window=field)
+        row = field.inner
+
+        def layout_glow(event=None):
+            width = glow.winfo_width()
+            box_h = glow.winfo_height()
+            if width <= 6 or box_h <= 6:
+                return
+            glow.itemconfigure(field_win, width=width - 6, height=box_h - 6)
+            glow.delete("glow")
+            if getattr(field, "_focused", False):
+                item = self._round_rect(glow, 0, 0, width, box_h, 17,
+                                        Theme.ACCENT_SOFT, under=Theme.BG)
+                glow.addtag_withtag("glow", item)
+
+        def set_glow(on):
+            field._focused = on
+            layout_glow()
+
+        field.set_glow = set_glow
+        glow.bind("<Configure>", layout_glow)
+
+        glass = tk.Canvas(row, width=18, height=18, bg=Theme.FIELD,
                           highlightthickness=0, bd=0)
-        glass.pack(side="left", padx=(14, 9))
-        _draw_named_icon(glass, "search", 0, 0, 18, Theme.FAINT, 1.5,
+        glass.pack(side="left", padx=(0, 10))
+        _draw_named_icon(glass, "search", 0, 0, 18, Theme.MUTED, 1.5,
                          bg=Theme.FIELD)
 
-        # 用图标而不是字符 ×：字符的墨迹重心天生偏左上，怎么调 padx 都"左右不齐"
-        self.clear_btn = tk.Canvas(box, width=22, height=22, bg=Theme.FIELD,
-                                   highlightthickness=0, bd=0, cursor="hand2")
-        self.clear_btn.bind("<Button-1>", lambda event: self.clear_search())
-        self.clear_btn.bind("<Enter>", lambda event: self._paint_clear_button(True))
-        self.clear_btn.bind("<Leave>", lambda event: self._paint_clear_button(False))
+        if keycap:
+            # 设计稿里是个 6px 圆角、1px 描边的键帽，不是一块纯色文字
+            import tkinter.font as tkfont
+            cap_font = _font(7.5)
+            cap_w = tkfont.Font(font=cap_font).measure(u"Ctrl F") + 14
+            cap = tk.Canvas(row, width=cap_w, height=20, bg=Theme.FIELD,
+                            highlightthickness=0, bd=0, cursor="hand2")
+            cap.pack(side="right")
+            photo = _rounded_photo(cap_w, 20, 6, Theme.PREVIEW, Theme.FIELD,
+                                   border=Theme.BORDER)
+            if photo is not None:
+                cap.create_image(0, 0, image=photo, anchor="nw")
+                cap.image = photo
+            cap.create_text(cap_w / 2.0, 10, text=u"Ctrl F", fill=Theme.MUTED,
+                            font=cap_font)
+            clear = tk.Canvas(row, width=24, height=24, bg=Theme.FIELD,
+                              highlightthickness=0, bd=0, cursor="hand2")
+            clear.pack(side="right", padx=(0, 6))
+            clear.bind("<Button-1>", lambda event: self.clear_search())
+            clear.bind("<Enter>",
+                       lambda event: self._paint_clear_button(clear, True))
+            clear.bind("<Leave>",
+                       lambda event: self._paint_clear_button(clear, False))
+            self.clear_buttons.append((clear, attr, placeholder))
 
-        self.entry = tk.Entry(box, font=_font(11), relief="flat", bd=0,
-                              bg=Theme.FIELD, fg=Theme.FAINT,
-                              insertbackground=Theme.TEXT, highlightthickness=0)
-        self.entry.pack(side="left", fill="both", expand=True, padx=(0, 12))
-        self.entry.insert(0, self.PLACEHOLDER)
-        self.entry.configure(insertwidth=1, insertbackground=Theme.FIELD)
-        self.entry.bind("<FocusIn>", self._on_focus_in)
-        self.entry.bind("<FocusOut>", self._on_focus_out)
-        self.entry.bind("<KeyPress>", self._on_key_press)
-        self.entry.bind("<Return>", lambda event: self.run_search())
-        self.entry.bind("<KeyRelease>",
-                        lambda event: (self.schedule_search(event),
-                                       self._sync_recent_visibility(),
-                                       self._sync_clear_button()))
-        self.entry.bind("<Down>", self._jump_to_results)
+        entry = tk.Entry(row, font=_font(10), relief="flat", bd=0,
+                         bg=Theme.FIELD, fg=Theme.TEXT,
+                         insertbackground=Theme.TEXT, highlightthickness=0)
+        entry.pack(side="left", fill="both", expand=True, padx=(0, 4))
+        setattr(self, attr, entry)
+        self.fields[attr] = field
+        if keycap:
+            cap.bind("<Button-1>",
+                     lambda event, widget=entry: (widget.focus_set(),
+                                                  widget.icursor("end")))
+            Tooltip(cap, u"按 Ctrl+F 随时回到搜索框。")
 
-        # 最近搜索：固定占一行高度，内容可有可无。
-        # 之前是"有就显示、没有就收起"，点一条之后这一行和下面的状态行一起上移，
-        # 看上去整页跳了一下——用户视角就是闪。
-        self.recent_bar = tk.Frame(page, bg=Theme.BG, height=self.RECENT_H)
-        self.recent_bar.pack(fill="x", pady=(8, 0))
-        self.recent_bar.pack_propagate(False)
-        self.recent_chips = []
+        entry.bind("<FocusIn>", lambda event, f=field: self._on_focus_in(event, f))
+        entry.bind("<FocusOut>", lambda event, f=field: self._on_focus_out(event, f))
+        if placeholder:
+            entry.insert(0, placeholder_text or self.PLACEHOLDER_HERO)
+            entry.configure(fg=Theme.FAINT, insertwidth=1,
+                            insertbackground=Theme.FIELD)
+            entry.bind("<KeyPress>", self._on_key_press)
+        return field, entry
 
-        line = tk.Frame(page, bg=Theme.BG)
-        line.pack(fill="x", pady=(10, 0))
-        self.status_line = line
-        self.status = tk.Label(line, text="", bg=Theme.BG, fg=Theme.MUTED,
-                               font=_font(10), anchor="w")
-        self.status.pack(side="left")
-        self.progress = ThinProgress(line, length=90, height=4, under=Theme.BG)
+    def _build_folder_card(self, parent):
+        wrap = tk.Frame(parent, bg=Theme.BG, width=248)
+        wrap.pack(side="left", fill="y")
+        wrap.pack_propagate(False)
+        card = RoundPanel(wrap, border=Theme.BORDER, pad=16)
+        card.pack(fill="both", expand=True)
+        self.folder_card = card
+        inner = card.inner
 
-        body = tk.Frame(page, bg=Theme.BG)
-        body.pack(fill="both", expand=True, pady=(Theme.GAP, 0))
-
-        side_wrap = tk.Frame(body, bg=Theme.BG, width=272)
-        side_wrap.pack(side="left", fill="y")
-        side_wrap.pack_propagate(False)
-        side = RoundPanel(side_wrap, border=Theme.BORDER)
-        side.pack(fill="both", expand=True)
-
-        head = tk.Frame(side.inner, bg=Theme.CARD)
-        head.pack(fill="x", pady=(0, 12))
+        head = tk.Frame(inner, bg=Theme.CARD)
+        head.pack(fill="x")
         tk.Label(head, text=u"索引文件夹", bg=Theme.CARD, fg=Theme.TEXT,
-                 font=_font(11, "bold", FONT_ROLE_DISPLAY)).pack(side="left")
-        _inline_hint(head, u"检索只在这几个文件夹里进行。每个文件夹后面括号里是"
-                            u"已收录的文档篇数。\n\n"
-                            u"文件夹里的文件不会被复制或移动，索引只是记住它们的位置"
-                            u"和正文片段。")
+                 font=_font(10, "bold")).pack(side="left")
         self.folder_count = tk.Label(head, text="", bg=Theme.CARD,
-                                     fg=Theme.FAINT, font=_font(10))
-        self.folder_count.pack(side="right")
-
-        actions = tk.Frame(side.inner, bg=Theme.CARD)
-        actions.pack(side="bottom", fill="x", pady=(12, 0))
-
-        self.btn_add = RoundButton(actions, u"添加文件夹", self.choose_folder,
-                                   kind="primary", height=34, under=Theme.CARD)
-        self.btn_add.pack(side="top", fill="x")
+                                     fg=Theme.MUTED, font=_font(8))
+        self.folder_count.pack(side="left", padx=(8, 0))
+        _inline_hint(head, u"检索只在这几个文件夹里进行。数字是已收录的文档篇数。"
+                           u"索引只记住文件位置和正文片段，不会复制或移动原文件。",
+                     bg=Theme.CARD, size=14, padx=3)
+        self.btn_add = RoundButton(head, u"", self.choose_folder,
+                                   kind="ghost", height=28, width=28,
+                                   icon="plus", under=Theme.CARD)
+        self.btn_add.pack(side="right")
         Tooltip(self.btn_add, u"选一个文件夹加进索引。第一次会把里面的文档全部读一遍，"
                               u"之后只处理改动过的文件。")
 
-        second = tk.Frame(actions, bg=Theme.CARD)
-        second.pack(side="top", fill="x", pady=(8, 0))
-        self.btn_refresh = RoundButton(second, u"更新索引", self.reindex_selected,
-                                       height=32, under=Theme.CARD)
+        foot = tk.Frame(inner, bg=Theme.CARD)
+        foot.pack(side="bottom", fill="x", pady=(12, 0))
+        meta = tk.Frame(foot, bg=Theme.CARD)
+        meta.pack(fill="x", pady=(0, 10))
+        tk.Label(meta, text=u"索引占用", bg=Theme.CARD, fg=Theme.MUTED,
+                 font=_font(8)).pack(side="left")
+        self.folder_size = tk.Label(meta, text="", bg=Theme.CARD,
+                                    fg=Theme.MUTED, font=_font(8))
+        self.folder_size.pack(side="right")
+        actions = tk.Frame(foot, bg=Theme.CARD)
+        actions.pack(fill="x")
+        self.btn_refresh = RoundButton(actions, u"更新索引", self.reindex_selected,
+                                       height=34, font_size=8.625,
+                                       under=Theme.CARD)
         self.btn_refresh.pack(side="left", fill="x", expand=True)
         Tooltip(self.btn_refresh, u"重新扫一遍选中的文件夹：新加的文件补进来，"
                                   u"改过的重新抽取正文，没动过的直接跳过。\n\n"
                                   u"只读文件，不会修改它们。")
-        self.btn_remove = RoundButton(second, u"移除", self.remove_selected,
-                                      height=32, under=Theme.CARD)
-        self.btn_remove.pack(side="left", fill="x", expand=True, padx=(8, 0))
-        Tooltip(self.btn_remove, u"把这个文件夹从索引里去掉，只是不再搜它，"
-                                 u"文件夹和里面的文件都还在原处。")
+        more = tk.Canvas(actions, width=34, height=34, bg=Theme.CARD,
+                         highlightthickness=0, bd=0, cursor="hand2")
+        more.pack(side="left", padx=(6, 0))
 
-        holder = tk.Frame(side.inner, bg=Theme.CARD)
-        holder.pack(fill="both", expand=True)
+        def draw_more(hover=False):
+            more.delete("all")
+            fill = Theme.CARD
+            if hover:
+                self._round_rect(more, 0, 0, 34, 34, 9, Theme.NAV_HOVER)
+                fill = Theme.NAV_HOVER
+            _draw_named_icon(more, "dots", 9.5, 9.5, 15, Theme.MUTED, 1.8,
+                             bg=fill)
 
-        self.folder_tree = ttk.Treeview(holder, show="tree", selectmode="browse",
-                                        style="Side.Treeview", height=6)
-        self.folder_tree.column("#0", width=200, anchor="w")
-        self.folder_tree.pack(side="left", fill="both", expand=True)
-        scroll = SlimScrollbar(holder, command=self.folder_tree.yview,
-                               under=Theme.CARD)
-        _attach_scroll(self.folder_tree, scroll, holder,
-                       on_scroll=lambda: self._refresh_row_masks())
-        self.folder_tree.bind("<<TreeviewSelect>>", self._on_folder_select)
-        self.folder_tree.bind("<Double-1>", lambda event: self.reindex_selected())
-        self.folder_tree.bind("<Configure>",
-                              lambda event: self._refresh_row_masks())
-        self.folder_masks = RowMasks(self.folder_tree, radius=8)
+        draw_more()
+        more.bind("<Enter>", lambda event: draw_more(True))
+        more.bind("<Leave>", lambda event: draw_more(False))
+        more.bind("<Button-1>", lambda event: self._show_folder_menu())
+        self.btn_remove = more
+        Tooltip(self.btn_remove, u"更多操作：打开、定位或移除选中的文件夹。")
 
-        self.folder_empty = tk.Label(side.inner, bg=Theme.CARD, fg=Theme.FAINT,
-                                     font=_font(10), justify="center",
-                                     text=u"还没有索引文件夹\n点下面的“添加文件夹”")
+        self.folder_canvas = tk.Canvas(inner, bg=Theme.CARD,
+                                       highlightthickness=0, bd=0)
+        self.folder_canvas.pack(fill="both", expand=True, pady=(12, 0))
+        self.folder_canvas.bind("<Configure>",
+                                lambda event: self._render_folders())
+        self.folder_canvas.bind("<Button-1>", self._on_folder_click)
+        self.folder_canvas.bind("<Motion>", self._on_folder_motion)
+        self.folder_canvas.bind("<Leave>",
+                                lambda event: self._set_folder_hover(None))
+        self.folder_canvas.bind(
+            "<MouseWheel>",
+            lambda event: self.folder_canvas.yview_scroll(
+                int(-event.delta / 120), "units"))
 
-        main = tk.Frame(body, bg=Theme.BG)
-        main.pack(side="left", fill="both", expand=True, padx=(Theme.GAP, 0))
+    def _build_results_card(self, parent):
+        card = RoundPanel(parent, border=Theme.BORDER, pad=16)
+        self.results_card = card
+        inner = card.inner
 
-        pv_wrap = tk.Frame(main, bg=Theme.BG, height=150)
-        pv_wrap.pack(side="bottom", fill="x", pady=(Theme.GAP, 0))
-        pv_wrap.pack_propagate(False)
-        pv = RoundPanel(pv_wrap, border=Theme.BORDER, pad=16)
-        pv.pack(fill="both", expand=True)
-
-        head_row = tk.Frame(pv.inner, bg=Theme.CARD)
-        head_row.pack(fill="x")
-        self.pv_name = tk.Label(head_row, text=u"预览", bg=Theme.CARD,
-                                fg=Theme.TEXT, font=_font(11, "bold"), anchor="w")
-        self.pv_name.pack(side="left")
-        # 路径列吃掉剩余宽度并右对齐：贴着右边按自然宽度塞，窄窗口下会顶到
-        # 文件名上，两个标签叠在一起。fill+expand 之后超长部分由控件自己裁掉。
-        self.pv_path = tk.Label(head_row, text="", bg=Theme.CARD, fg=Theme.FAINT,
-                                font=_font(10), anchor="e")
-        self.pv_path.pack(side="left", fill="x", expand=True, padx=(8, 0))
-
-        pv_box = RoundPanel(pv.inner, radius=Theme.RADIUS_INNER,
-                            fill=Theme.PREVIEW, under=Theme.CARD, pad=10,
-                            shadow=False)
-        pv_box.pack(fill="both", expand=True, pady=(10, 0))
-        self.pv_text = self._make_preview_text(pv_box.inner, Theme.PREVIEW)
-
-        card = RoundPanel(main, border=Theme.BORDER)
-        card.pack(fill="both", expand=True)
-
-        rhead = tk.Frame(card.inner, bg=Theme.CARD)
-        rhead.pack(fill="x", pady=(0, 10))
-        tk.Label(rhead, text=u"搜索结果", bg=Theme.CARD, fg=Theme.TEXT,
-                 font=_font(11, "bold", FONT_ROLE_DISPLAY)).pack(side="left")
-        self.result_count = tk.Label(rhead, text="", bg=Theme.CARD,
-                                     fg=Theme.FAINT, font=_font(10))
-        self.result_count.pack(side="right")
-
-        # 全部 / 文件 / 文件夹：结果多了以后按类型收窄，比再敲关键词快
+        head = tk.Frame(inner, bg=Theme.CARD)
+        head.pack(fill="x")
+        tk.Label(head, text=u"搜索结果", bg=Theme.CARD, fg=Theme.TEXT,
+                 font=_font(10, "bold")).pack(side="left")
+        self.result_count = tk.Label(head, text="", bg=Theme.CARD,
+                                     fg=Theme.MUTED, font=_font(8))
+        self.result_count.pack(side="left", padx=(8, 0))
         self.result_filter = "all"
         self.seg_filter = Segmented(
-            rhead, (("all", u"全部"), ("file", u"文件"), ("dir", u"文件夹")),
-            "all", self.set_result_filter, height=24, font_size=9,
-            under=Theme.CARD, padx=4)
-        self.seg_filter.pack(side="right", padx=(0, 12))
+            head, (("all", u"全部"), ("file", u"文件"), ("dir", u"文件夹")),
+            "all", self.set_result_filter, height=28, font_size=8.625,
+            under=Theme.CARD, padx=9)
+        self.seg_filter.pack(side="right")
 
-        table = tk.Frame(card.inner, bg=Theme.CARD)
-        table.pack(fill="both", expand=True)
-        self._build_result_tree(table)
+        # 预览条按设计稿贴住卡片左右和底边：挂在卡片画布上，不走 inner 的
+        # 16px 内边距；只圆下角，上沿一条描边就是分隔线。
+        self.preview = RoundPanel(card.canvas, radius=16, fill=Theme.PREVIEW,
+                                  under=Theme.BG, pad=14, pad_x=16,
+                                  auto_height=True, shadow=False,
+                                  corners="bottom", border=Theme.BORDER)
+        self._build_preview(self.preview.inner)
+        self._preview_win = card.canvas.create_window(
+            0, 0, anchor="nw", window=self.preview)
+        card.canvas.bind("<Configure>", self._place_preview, add="+")
+        self.preview.bind("<Configure>",
+                          lambda event: self._place_preview())
+        self._preview_visible = True
 
-        return page
+        holder = tk.Frame(inner, bg=Theme.CARD)
+        holder.pack(fill="both", expand=True, pady=(10, 0))
+        self.result_holder = holder
+        self.result_canvas = tk.Canvas(holder, bg=Theme.CARD,
+                                       highlightthickness=0, bd=0,
+                                       takefocus=1)
+        self.result_canvas.pack(side="left", fill="both", expand=True)
+        self.result_scroll = SlimScrollbar(holder,
+                                           command=self.result_canvas.yview,
+                                           under=Theme.CARD)
+        self.result_scroll.pack(side="right", fill="y", padx=(2, 0))
+        self.result_canvas.configure(yscrollcommand=self.result_scroll.set)
+        self.result_canvas.bind("<Configure>",
+                                lambda event: self._render_results())
+        self.result_canvas.bind("<MouseWheel>", self._on_result_wheel)
+        self.result_canvas.bind("<Button-1>", self._on_result_click)
+        self.result_canvas.bind("<Double-1>", lambda event: self.open_selected())
+        self.result_canvas.bind("<Button-3>", self._on_result_context)
+        self.result_canvas.bind("<Motion>", self._on_result_motion)
+        self.result_canvas.bind("<Leave>",
+                                lambda event: self._set_result_hover(None))
+        self.result_canvas.bind("<Up>", lambda event: self._move_selection(-1))
+        self.result_canvas.bind("<Down>", lambda event: self._move_selection(1))
+        self.result_canvas.bind("<Return>", lambda event: self.open_selected())
+
+    def _build_preview(self, parent):
+        head = tk.Frame(parent, bg=Theme.PREVIEW)
+        head.pack(fill="x")
+        left = tk.Frame(head, bg=Theme.PREVIEW)
+        left.pack(side="left", fill="x", expand=True)
+        self.pv_name = tk.Label(left, text=u"预览", bg=Theme.PREVIEW,
+                                fg=Theme.TEXT,
+                                font=_font(10, "bold"),
+                                anchor="w")
+        self.pv_name.pack(side="left")
+        self.pv_path = tk.Label(left, text="", bg=Theme.PREVIEW,
+                                fg=Theme.MUTED, font=_font(8), anchor="w")
+        self.pv_path.pack(side="left", padx=(8, 0))
+
+        actions = tk.Frame(head, bg=Theme.PREVIEW)
+        actions.pack(side="right")
+        self.pv_open_btn = RoundButton(actions, u"打开文件", self.open_selected,
+                                       kind="primary", height=30, font_size=8.25,
+                                       padx=12, under=Theme.PREVIEW)
+        self.pv_open_btn.pack(side="left")
+        self.pv_copy_btn = RoundButton(actions, u"复制路径", self.copy_path,
+                                       kind="ghost", height=30, font_size=8.25,
+                                       padx=12, under=Theme.PREVIEW)
+        self.pv_copy_btn.pack(side="left", padx=(6, 0))
+        self.pv_open_btn.set_enabled(False)
+        self.pv_copy_btn.set_enabled(False)
+
+        self.pv_meta = tk.Frame(parent, bg=Theme.PREVIEW)
+        self.pv_meta.pack(fill="x", pady=(8, 0))
+
+        self.pv_text = tk.Text(parent, height=2, wrap="word", bd=0,
+                               relief="flat", bg=Theme.PREVIEW,
+                               fg=Theme.TEXT, font=_font(9), padx=0, pady=0,
+                               highlightthickness=0, cursor="arrow")
+        self.pv_text.pack(fill="x", pady=(8, 0))
+        self.pv_text.tag_configure("hl", background=Theme.HL_BG,
+                                   foreground=Theme.HL_FG)
+        self.pv_text.configure(state="disabled")
+
+    def _build_hero(self, parent):
+        self.hero_panel = tk.Frame(parent, bg=Theme.BG)
+        self.hero_inner = tk.Frame(self.hero_panel, bg=Theme.BG)
+        self.hero_inner.place(relx=0.5, rely=0.5, anchor="center", width=520)
+
+        # 32px 标题在设计稿里行高 1.15（37px），固定住槽高，下面的副标题才不掉位
+        hero_slot = tk.Frame(self.hero_inner, bg=Theme.BG, height=37)
+        hero_slot.pack(fill="x")
+        hero_slot.pack_propagate(False)
+        self.hero_title = TitleLabel(
+            hero_slot, u"搜索你的本地文件", Theme.TEXT, Theme.BG, 32)
+        self.hero_title.pack(expand=True)
+        self.hero_sub = tk.Label(
+            self.hero_inner,
+            text=u"文件名、文件夹名、正文，一次搜完。只在本机，不联网。",
+            bg=Theme.BG, fg=Theme.MUTED, font=_font(10))
+        self.hero_sub.pack(pady=(10, 0))
+
+        self._build_searchbar(self.hero_inner, 50, "hero_entry",
+                              keycap=True, placeholder=True, pady=(24, 0),
+                              placeholder_text=self.PLACEHOLDER_HERO)
+        self.hero_entry.bind("<Return>", lambda event: self._submit_hero())
+        self.hero_entry.bind("<Down>", self._jump_to_results)
+        self.hero_entry.bind(
+            "<KeyRelease>", lambda event: self._sync_clear_button())
+
+        self.hero_recent = tk.Frame(self.hero_inner, bg=Theme.BG)
+        self.hero_recent.pack(pady=(16, 0))
+        self.recent_chips = []
+
+        self.hero_examples = tk.Frame(self.hero_inner, bg=Theme.BG)
+        self.hero_examples.pack(pady=(14, 0))
+        tk.Label(self.hero_examples, text=u"试试", bg=Theme.BG,
+                 fg=Theme.MUTED, font=_font(8.25)).pack(side="left")
+        for word in (u"合同", u"预算", u"报销"):
+            link = tk.Label(self.hero_examples, text=word, bg=Theme.BG,
+                            fg=Theme.ACCENT, font=_font(8.25), cursor="hand2",
+                            padx=5, pady=3)
+            link.pack(side="left", padx=(3, 0))
+            link.bind("<Button-1>",
+                      lambda event, value=word: self._use_recent(value))
+
+        self.hero_status = tk.Label(self.hero_inner, text="", bg=Theme.BG,
+                                    fg=Theme.MUTED, font=_font(8.25))
+        self.hero_status.pack(pady=(26, 0))
 
     # ------------------------------------------------------------ 系统外观页
     def _build_theme_page(self):
@@ -4827,9 +4911,9 @@ class SearchWindow:
         def trailing(holder):
             if system_theme_available():
                 RoundButton(holder, u"系统颜色设置", self.open_color_settings,
-                            kind="secondary", height=34, font_size=11, padx=16,
-                            icon="sliders", under=Theme.BG).pack(side="right",
-                                                               pady=(2, 0))
+                            kind="secondary", height=34, font_size=8.625,
+                            padx=14, icon="sliders", under=Theme.BG).pack(
+                                side="right", pady=(2, 0))
 
         self._page_header(page, "theme", trailing)
 
@@ -4845,37 +4929,123 @@ class SearchWindow:
                              bg=Theme.CARD)
             self.theme_hint = tk.Label(
                 row, text=u"这台机器的外观由系统自己决定，没有全局深浅色开关",
-                bg=Theme.CARD, fg=Theme.MUTED, font=_font(10), anchor="w")
+                bg=Theme.CARD, fg=Theme.MUTED, font=_font(9), anchor="w")
             self.theme_hint.pack(side="left")
             return page
 
-        card = tk.Frame(page, bg=Theme.BG)
-        card.pack(fill="both", expand=True, pady=(6, 0))
+        body = tk.Frame(page, bg=Theme.BG)
+        body.pack(fill="both", expand=True)
+        column = tk.Frame(body, bg=Theme.BG)
+        column.place(x=0, y=0, width=820, relheight=1)
+        wrap = tk.Frame(column, bg=Theme.BG)
+        wrap.place(x=0, rely=0.5, anchor="w", width=820)
 
-        row = tk.Frame(card, bg=Theme.BG)
-        row.pack(expand=True)   # 只有两张缩略图，撑开居中，别全堆在页头下面
-        row.columnconfigure(0, weight=1)
-        row.columnconfigure(3, weight=1)
-        dark = system_theme_is_dark()
-        for index, mode in enumerate(("light", "dark")):
-            tile = AppearanceTile(row, mode, self.pick_system_mode,
-                                  active=((mode == "dark") == dark),
-                                  under=Theme.BG)
-            tile.grid(row=0, column=index + 1,
-                      padx=(0, 20) if index == 0 else (0, 0))
-            self.tiles[mode] = tile
+        card = RoundPanel(wrap, border=Theme.BORDER, pad=22,
+                          auto_height=True)
+        card.pack(fill="x")
+        inner = card.inner
+        inner.columnconfigure(0, weight=1)
+        inner.columnconfigure(1, weight=0, minsize=380)
 
+        copy = tk.Frame(inner, bg=Theme.CARD)
+        copy.grid(row=0, column=0, sticky="nsew", padx=(0, 28))
+        copy_body = tk.Frame(copy, bg=Theme.CARD)
+        copy_body.place(relx=0, rely=0.5, anchor="w")
+        tk.Label(copy_body, text=u"系统深浅色", bg=Theme.CARD, fg=Theme.TEXT,
+                 font=_font(10.5, "bold"), anchor="w").pack(fill="x")
+        tk.Label(copy_body,
+                 text=u"只切换 Windows 的全局外观。\n"
+                      u"YaoKit 窗口的明暗在左下角切换。",
+                 bg=Theme.CARD, fg=Theme.MUTED, font=_font(9), justify="left",
+                 anchor="w").pack(fill="x", pady=(7, 0))
+
+        self.seg_system = Segmented(
+            copy_body, (("light", u"浅色"), ("dark", u"深色")),
+            "dark" if system_theme_is_dark() else "light",
+            self.pick_system_mode, height=32, font_size=8.625, padx=14,
+            under=Theme.CARD)
+        self.seg_system.pack(anchor="w", pady=(18, 0))
+        self.theme_state = tk.Label(copy_body, text="", bg=Theme.CARD,
+                                    fg=Theme.MUTED, font=_font(8.25), anchor="w")
+        self.theme_state.pack(fill="x", pady=(10, 0))
+
+        right = tk.Frame(inner, bg=Theme.CARD)
+        right.grid(row=0, column=1, sticky="nsew")
+        self.mini = RoundPanel(right, radius=12, fill="#F3F1EB",
+                               under=Theme.CARD, pad=1, pad_x=1,
+                               border=Theme.BORDER, shadow=False,
+                               width=380, height=250)
+        self.mini.pack()
+        self.mini.pack_propagate(False)
+        self.mini_canvas = tk.Canvas(self.mini.inner, bg="#F3F1EB",
+                                     highlightthickness=0, bd=0)
+        self.mini_canvas.pack(fill="both", expand=True)
+
+        foot = tk.Label(wrap, text="", bg=Theme.BG, fg=Theme.MUTED,
+                        font=_font(8), anchor="w")
+        foot.pack(fill="x", pady=(8, 0))
+        self.theme_foot = foot
+
+        self._refresh_theme_page()
         return page
 
+    def _theme_mini_colors(self, dark):
+        if dark:
+            return {"bg": "#171614", "card": "#211F1B", "line": "#35322B",
+                    "selected": "#333C54", "text": "#F4F1EA"}
+        return {"bg": "#F3F1EB", "card": "#FFFFFF", "line": "#E3DFD5",
+                "selected": "#E7EBF7", "text": "#1B1A17"}
+
+    def _draw_theme_mini(self, dark):
+        canvas = getattr(self, "mini_canvas", None)
+        if canvas is None:
+            return
+        colors = self._theme_mini_colors(dark)
+        bg, card = colors["bg"], colors["card"]
+        line, selected = colors["line"], colors["selected"]
+        text = colors["text"]
+        if self.mini is not None:
+            self.mini.set_fill(bg)
+        canvas.configure(bg=bg)
+        canvas.delete("all")
+        width, height = 378, 248
+        canvas.create_rectangle(0, 0, width, 26, fill=bg, outline="")
+        canvas.create_rectangle(0, 26, width, 27, fill=line, outline="")
+        canvas.create_rectangle(10, 9, 21, 20, fill=Theme.ACCENT, outline="")
+        canvas.create_text(27, 14, text=u"Windows", anchor="w",
+                           font=_font(6), fill=text)
+        canvas.create_rectangle(64, 27, 65, height, fill=line, outline="")
+        for index in range(4):
+            top = 38 + index * 12
+            bar_w = 46 if index < 3 else 33
+            canvas.create_rectangle(
+                8, top, 8 + bar_w, top + 6, outline="",
+                fill=selected if index == 0 else line)
+        canvas.create_rectangle(65, 27, width, height, fill=card, outline="")
+        canvas.create_rectangle(75, 37, width - 18, 53, fill=bg, outline=line)
+        for index in range(3):
+            top = 61 + index * 27
+            row_w = width - 18 - (54 if index == 2 else 0)
+            canvas.create_rectangle(
+                75, top, row_w, top + 22, outline="",
+                fill=selected if index == 0 else bg)
+
     def _refresh_theme_page(self):
-        if not self.tiles:
+        if not getattr(self, "seg_system", None):
             return
         dark = system_theme_is_dark()
-        for mode, tile in self.tiles.items():
-            tile.set_active((mode == "dark") == dark)
+        self.seg_system.set_value("dark" if dark else "light")
+        if self.theme_state is not None:
+            self.theme_state.configure(
+                text=u"当前：%s" % (u"深色" if dark else u"浅色"))
+        if getattr(self, "theme_foot", None) is not None:
+            asset, label = _platform_asset()
+            self.theme_foot.configure(
+                text=u"当前系统：%s" % (label or u"未知"))
+        self._draw_theme_mini(dark)
 
     def pick_system_mode(self, mode):
-        """点了哪张外观预览，就把系统切到那一种明暗。"""
+        """点了分段开关，就把系统切到那一种明暗。"""
         if self.busy:
             self.update_status(u"正在索引中，完成后再切换系统外观")
             return
@@ -4885,11 +5055,8 @@ class SearchWindow:
         target_dark = (mode == "dark")
         if system_theme_is_dark() == target_dark:
             return
-        # 先把选中态画出来：这一刻用户已经点到了，界面要立刻给回应，
-        # 不能等注册表写完、系统刷完才开始动
-        if "theme" in self.pages:
-            for key, tile in self.tiles.items():
-                tile.set_active(key == mode)
+        if getattr(self, "seg_system", None) is not None:
+            self.seg_system.set_value(mode)
         if not set_system_theme(target_dark):
             self.update_status(u"切换失败：可能是权限被限制")
             self._refresh_theme_page()
@@ -4920,83 +5087,98 @@ class SearchWindow:
         page = tk.Frame(self.page_host, bg=Theme.BG)
         self._page_header(page, "settings")
 
-        db_card = RoundPanel(page, border=Theme.BORDER, auto_height=True)
-        db_card.pack(fill="x", pady=(Theme.GAP, 0))
+        body = tk.Frame(page, bg=Theme.BG)
+        body.pack(fill="both", expand=True)
+        column = tk.Frame(body, bg=Theme.BG)
+        column.place(x=0, y=0, width=820, relheight=1)
+
+        db_card = RoundPanel(column, border=Theme.BORDER, pad=20,
+                             auto_height=True)
+        db_card.pack(fill="x")
 
         db_head = tk.Frame(db_card.inner, bg=Theme.CARD)
         db_head.pack(fill="x")
-        db_title = tk.Label(db_head, text=u"索引库", bg=Theme.CARD, fg=Theme.TEXT,
-                            font=_font(11, "bold"), anchor="w")
+        db_title = tk.Label(db_head, text=u"索引库", bg=Theme.CARD,
+                            fg=Theme.TEXT,
+                            font=_font(10, "bold"),
+                            anchor="w")
         db_title.pack(side="left")
-        _inline_hint(db_head, u"索引库是本机的一个数据库文件，只记录哪些文件夹已经建过索引、"
-                              u"每篇文档的位置和正文片段。\n\n"
-                              u"它不会复制或移动你的原文件，删掉它只是让检索结果变空，"
-                              u"原文件仍在原处。")
-        self.db_label = tk.Label(db_head, text="", bg=Theme.CARD, fg=Theme.FAINT,
-                                 font=_font(10), anchor="e")
+        _inline_hint(db_head, u"索引库是本机的一个数据库文件，记录哪些文件夹建过"
+                               u"索引、每篇文档的位置和正文片段。它不会复制或移动原文件，"
+                               u"删掉它只会让检索结果变空。", bg=Theme.CARD,
+                     size=14, padx=3)
+        self.db_label = tk.Label(db_head, text="", bg=Theme.CARD,
+                                 fg=Theme.MUTED, font=_font(8), anchor="e")
         self.db_label.pack(side="right")
 
-        self.db_path_label = tk.Label(db_card.inner, text=str(DATA_DIR),
-                                      bg=Theme.CARD, fg=Theme.MUTED,
-                                      font=_font(10), anchor="w", justify="left",
-                                      wraplength=620)
-        self.db_path_label.pack(fill="x", pady=(6, 12))
+        path_row = RoundPanel(db_card.inner, radius=9, fill=Theme.PREVIEW,
+                              under=Theme.CARD, pad=9, pad_x=10,
+                              auto_height=True, shadow=False)
+        path_row.pack(fill="x", pady=(12, 0))
+        path_icon = tk.Canvas(path_row.inner, width=14, height=14,
+                              bg=Theme.PREVIEW, highlightthickness=0, bd=0)
+        path_icon.pack(side="left")
+        _draw_named_icon(path_icon, "folder", 0, 0, 14, Theme.MUTED, 1.6,
+                         bg=Theme.PREVIEW)
+        self.db_path_label = tk.Label(
+            path_row.inner,
+            text=_elide_middle(str(DATA_DIR / "index.db"), 70),
+            bg=Theme.PREVIEW, fg=Theme.TEXT,
+            font=("Consolas", -11), anchor="w")
+        self.db_path_label.pack(side="left", fill="x", expand=True,
+                                padx=(8, 10))
         Tooltip(self.db_path_label, u"上面这一行就是索引库文件的位置，"
                                     u"整个索引就只有这一个文件。", delay=500)
+        RoundButton(path_row.inner, u"复制路径", self.copy_index_path,
+                    kind="ghost", height=26, font_size=8.25, padx=10,
+                    under=Theme.PREVIEW).pack(side="right")
+
+        tk.Label(db_card.inner,
+                 text=u"索引只记录文件位置和正文片段，不会复制或移动原文件。",
+                 bg=Theme.CARD, fg=Theme.MUTED, font=_font(8.625),
+                 anchor="w").pack(fill="x", pady=(10, 0))
 
         buttons = tk.Frame(db_card.inner, bg=Theme.CARD)
-        buttons.pack(fill="x")
-        RoundButton(buttons, u"打开所在文件夹", self.open_data_dir, height=32,
-                    font_size=10, under=Theme.CARD).pack(side="left")
+        buttons.pack(fill="x", pady=(14, 0))
+        RoundButton(buttons, u"打开所在文件夹", self.open_data_dir, height=34,
+                    font_size=8.625, under=Theme.CARD).pack(side="left")
         RoundButton(buttons, u"清空索引", self.clear_index, kind="danger",
-                    height=32, font_size=10, under=Theme.CARD).pack(
+                    height=34, font_size=8.625, under=Theme.CARD).pack(
                         side="left", padx=(8, 0))
 
-        about = RoundPanel(page, border=Theme.BORDER, auto_height=True)
-        about.pack(fill="x", pady=(Theme.GAP, 0))
+        about = RoundPanel(column, border=Theme.BORDER, pad=20,
+                           auto_height=True)
+        about.pack(fill="x", pady=(16, 0))
 
         about_head = tk.Frame(about.inner, bg=Theme.CARD)
-        about_head.pack(fill="x", pady=(0, 10))
+        about_head.pack(fill="x")
         tk.Label(about_head, text=u"关于", bg=Theme.CARD, fg=Theme.TEXT,
-                 font=_font(11, "bold"), anchor="w").pack(side="left")
+                 font=_font(10, "bold"),
+                 anchor="w").pack(side="left")
         tk.Label(about_head, text=u"v%s" % APP_VERSION, bg=Theme.CARD,
-                 fg=Theme.FAINT, font=_font(10), anchor="e").pack(side="right")
+                 fg=Theme.MUTED, font=_font(8), anchor="e").pack(side="right")
 
-        # 两列参数表：左列是"这是什么"，右列是"它能干什么"，
-        # 一行一条、键值分开，右边就不会空着一大片
         grid = tk.Frame(about.inner, bg=Theme.CARD)
-        grid.pack(fill="x")
-        grid.columnconfigure(0, weight=0)
-        grid.columnconfigure(1, weight=1)
-        grid.columnconfigure(2, weight=0, minsize=36)
-        grid.columnconfigure(3, weight=0)
-        grid.columnconfigure(4, weight=1)
-
-        rows = (
-            (u"运行环境", u"Python 3.8+ · tkinter",
-             u"支持格式", u"txt / md / doc / docx / xls / xlsx"),
-            (u"检索引擎", u"SQLite FTS5 + 中文 bigram",
-             u"其他格式", u"ppt / pptx / pdf / wps / et / dps"),
-            (u"数据位置", u"只在本机，不上传",
-             u"隐私", u"不联网、不收集任何内容"),
+        grid.pack(fill="x", pady=(14, 0))
+        grid.columnconfigure(0, weight=1, uniform="about")
+        grid.columnconfigure(1, weight=1, uniform="about")
+        items = (
+            (u"运行方式", u"纯本地，不联网"),
+            (u"支持格式", u"Word、Excel、PPT、PDF、WPS、纯文本"),
+            (u"数据位置", u"只保存在这台电脑"),
+            (u"版本", u"%s %s" % (APP_NAME, APP_VERSION)),
         )
-        for index, (key1, value1, key2, value2) in enumerate(rows):
-            tk.Label(grid, text=key1, bg=Theme.CARD, fg=Theme.FAINT,
-                     font=_font(10), anchor="w").grid(
-                         row=index, column=0, sticky="w", pady=(0, 6))
-            tk.Label(grid, text=value1, bg=Theme.CARD, fg=Theme.MUTED,
-                     font=_font(10), anchor="w").grid(
-                         row=index, column=1, sticky="w", padx=(12, 0),
-                         pady=(0, 6))
-            tk.Label(grid, text=key2, bg=Theme.CARD, fg=Theme.FAINT,
-                     font=_font(10), anchor="w").grid(
-                         row=index, column=3, sticky="w", pady=(0, 6))
-            tk.Label(grid, text=value2, bg=Theme.CARD, fg=Theme.MUTED,
-                     font=_font(10), anchor="w").grid(
-                         row=index, column=4, sticky="w", padx=(12, 0),
-                         pady=(0, 6))
+        for index, (key, value) in enumerate(items):
+            cell = tk.Frame(grid, bg=Theme.CARD)
+            cell.grid(row=index // 2, column=index % 2, sticky="w",
+                      padx=(0, 24),
+                      pady=(0, 12) if index < 2 else 0)
+            tk.Label(cell, text=key, bg=Theme.CARD, fg=Theme.MUTED,
+                     font=_font(8), anchor="w").pack(fill="x")
+            tk.Label(cell, text=value, bg=Theme.CARD, fg=Theme.TEXT,
+                     font=_font(9), anchor="w").pack(fill="x", pady=(2, 0))
 
-        self._build_platform_footer(page)
+        self._build_platform_footer(column)
         return page
 
     def _build_platform_footer(self, page):
@@ -5011,23 +5193,24 @@ class SearchWindow:
         # 居中而不是左贴：这行是"落款"，左对齐会跟上面的卡片边缘形成一条硬边，
         # 居中更像一页的结尾
         foot = tk.Frame(page, bg=Theme.BG)
-        foot.pack(pady=(12, 0))
-        photo = _asset_icon(asset, 18, Theme.MUTED, Theme.BG, tint=False)
+        foot.pack(pady=(18, 0))
+        # 4 块窗格用设计稿的 windows11.svg 栅格化结果，不再自己拼方块
+        mark = tk.Canvas(foot, width=12, height=12, bg=Theme.BG,
+                         highlightthickness=0, bd=0)
+        mark.pack(side="left")
+        photo = _asset_icon("windows11", 12, Theme.MUTED, Theme.BG,
+                            tint=False)
         if photo is not None:
-            # bd/padx/pady 全归零：默认 bd=1 会让图标比文字高 2px，
-            # 视觉上就是图标顶高一截，怎么调 pady 都对不齐
-            icon = tk.Label(foot, image=photo, bg=Theme.BG, bd=0,
-                            highlightthickness=0, padx=0, pady=0)
-            icon.image = photo
-            icon.pack(side="left")
-        tk.Label(foot, text=u"%s　·　%s %s" % (label, APP_NAME, APP_VERSION),
-                 bg=Theme.BG, fg=Theme.FAINT, bd=0, highlightthickness=0,
-                 font=_font(9)).pack(side="left", padx=(8, 0))
+            mark.create_image(0, 0, image=photo, anchor="nw")
+            mark.image = photo
+        tk.Label(foot, text=u"%s · %s %s" % (label, APP_NAME, APP_VERSION),
+                 bg=Theme.BG, fg=Theme.MUTED, bd=0, highlightthickness=0,
+                 font=_font(8)).pack(side="left", padx=(6, 0))
 
     def _refresh_settings(self):
         data = self.store.stats()
         if self.db_label is not None:
-            self.db_label.configure(text=u"%d 篇文档　·　%s"
+            self.db_label.configure(text=u"%d 篇文档 · %s"
                                          % (data["documents"],
                                             _human_size(data["db_bytes"])))
 
@@ -5036,6 +5219,12 @@ class SearchWindow:
             DATA_DIR.mkdir(parents=True, exist_ok=True)
         if not open_path(str(DATA_DIR)):
             self.update_status(u"打不开索引目录：%s" % DATA_DIR)
+
+    def copy_index_path(self):
+        """复制索引库文件的完整路径，方便贴到资源管理器或备份脚本里。"""
+        self.root.clipboard_clear()
+        self.root.clipboard_append(str(DATA_DIR / "index.db"))
+        self.update_status(u"已复制索引库路径")
 
     def clear_index(self):
         from tkinter import messagebox
@@ -5051,137 +5240,546 @@ class SearchWindow:
         self._refresh_settings()
         self.update_status(u"已清空索引，移除 %d 篇文档" % removed)
 
-    # ------------------------------------------------------------ 公共部件
-    def _build_result_tree(self, table):
-        # 第一列是一段空占位：ttk 的单元格没有内边距可设（本文件把 Treeview 的
-        # 布局换成了纯 treearea），文字会紧贴行首，圆角一切就看得出顶到了边上。
-        columns = ("inset", "kind", "name", "folder", "snippet")
-        self.tree = ttk.Treeview(table, columns=columns, show="headings",
-                                 selectmode="browse", height=6)
-        self.tree.heading("inset", text="", anchor="w")
-        self.tree.heading("kind", text=u"类型", anchor="w")
-        self.tree.heading("name", text=u"名称", anchor="w")
-        self.tree.heading("folder", text=u"所在位置", anchor="w")
-        self.tree.heading("snippet", text=u"命中片段", anchor="w")
-        self.tree.column("inset", width=12, minwidth=12, anchor="w", stretch=False)
-        # 四列宽度之和要落在卡片内宽以内（约 560），否则片段列会被窗口边缘切掉，
-        # 右边永远看不到省略号；放不下的部分交给 stretch 吃掉
-        self.tree.column("kind", width=50, minwidth=46, anchor="w", stretch=False)
-        # 名称列让出 12px 给上面那条占位列；最小窗口（1020）下表格只有 425px，
-        # 各列 minwidth 之和必须小于它，否则片段列会被窗口边缘硬切掉
-        self.tree.column("name", width=150, minwidth=104, anchor="w", stretch=False)
-        self.tree.column("folder", width=112, minwidth=84, anchor="w", stretch=False)
-        self.tree.column("snippet", width=222, minwidth=80, anchor="w", stretch=True)
-        self.tree.pack(side="left", fill="both", expand=True)
-        scroll = SlimScrollbar(table, command=self.tree.yview, under=Theme.CARD)
-        _attach_scroll(self.tree, scroll, table, autohide=True,
-                       on_scroll=self._refresh_row_masks)
-        self.tree.bind("<Double-1>", lambda event: self.open_selected())
-        self.tree.bind("<Return>", lambda event: self.open_selected())
-        self.tree.bind("<Button-1>", lambda event: self.tree.focus_set())
-        self.tree.bind("<<TreeviewSelect>>", self._on_result_select)
-        self.tree.bind("<Button-3>", lambda event: self.show_context_menu(event))
-        # 悬停高亮：表格行跟着鼠标走，读长列表时不容易串行
-        self.tree.tag_configure("hover", background=Theme.NAV_HOVER)
-        self.tree.bind("<Motion>", self._on_tree_motion)
-        self.tree.bind("<Leave>", self._on_tree_leave)
-        self.tree.bind("<Configure>", lambda event: self._refresh_row_masks())
+    # ------------------------------------------------------------ 列表绘制
+    RESULT_ROW_H = 54
+    FOLDER_ROW_H = 47
 
-        self.empty = tk.Label(table, text="", bg=Theme.CARD, fg=Theme.FAINT,
-                              font=_font(10), justify="center")
+    def _round_rect(self, canvas, x1, y1, x2, y2, radius, fill,
+                    outline="", width=1, under=None):
+        """圆角矩形统一贴预渲染的圆角图。
 
-        # ttk 的选中/悬停底色是实心矩形，圆角只能靠贴图补（见 RowMasks）
-        self.sel_masks = RowMasks(self.tree)
-        self.hover_masks = RowMasks(self.tree)
-        self._hover_iid = None
-
-    def _refresh_row_masks(self, event=None):
-        """重贴行高亮的四个角。选中、悬停、滚动、改窗口大小都会走到这里。"""
-        sel_masks = getattr(self, "sel_masks", None)
-        if sel_masks is None:
-            return
-        try:
-            if not self.tree.winfo_exists():
-                return
-        except Exception:
-            return
-        selection = self.tree.selection()
-        sel_iid = selection[0] if selection else None
-        if sel_iid:
-            self.sel_masks.apply_to(sel_iid, Theme.SELECT)
-        else:
-            self.sel_masks.hide()
-        hover_iid = getattr(self, "_hover_iid", None)
-        if hover_iid and hover_iid != sel_iid:
-            self.hover_masks.apply_to(hover_iid, Theme.NAV_HOVER)
-        else:
-            self.hover_masks.hide()
-        folder_masks = getattr(self, "folder_masks", None)
-        if folder_masks is not None and self.folder_tree.winfo_exists():
-            folder_sel = self.folder_tree.selection()
-            if folder_sel:
-                folder_masks.apply_to(folder_sel[0], Theme.SELECT)
-            else:
-                folder_masks.hide()
-
-    def _on_tree_motion(self, event):
-        row = self.tree.identify_row(event.y)
-        current = self.tree.tag_has("hover")
-        current = current[0] if current else None
-        if row == current:
-            return
-        for item in self.tree.tag_has("hover"):
-            self.tree.item(item, tags=[t for t in self.tree.item(item, "tags")
-                                       if t != "hover"])
-        if row:
-            tags = [t for t in self.tree.item(row, "tags") if t != "hover"]
-            self.tree.item(row, tags=tags + ["hover"])
-        self._hover_iid = row or None
-        self._refresh_row_masks()
-
-    def _on_tree_leave(self, event=None):
-        for item in self.tree.tag_has("hover"):
-            self.tree.item(item, tags=[t for t in self.tree.item(item, "tags")
-                                       if t != "hover"])
-        self._hover_iid = None
-        self._refresh_row_masks()
-
-    def _fit_path(self, text):
-        """按控件当前宽度把路径省略到刚好放得下，别让它顶到文件名上。
-
-        固定按字符数省略（原来的 56）在窄窗口下不够用：中文字宽和西文差一倍，
-        文件数一样多的路径，宽度能差出小半行。这里用字体实测宽度二分。
+        以前用 smooth 多边形凑圆角，8 个控制点被样条一拉，小尺寸下会鼓成
+        鸡蛋形，描边也跟着发虚——标签、键帽、图块都中的是这一枪。
         """
-        try:
-            import tkinter.font as tkfont
-            width = self.pv_path.winfo_width() - 14
-            if width <= 20:
-                return ""
-            font = tkfont.Font(font=self.pv_path.cget("font"))
-            if font.measure(text) <= width:
-                return text
-            low, high, best = 4, len(text), u""
-            while low <= high:
-                mid = (low + high) // 2
-                candidate = _elide_middle(text, mid)
-                if font.measure(candidate) <= width:
-                    best = candidate
-                    low = mid + 1
-                else:
-                    high = mid - 1
-            return best or _elide_middle(text, 8)
-        except Exception:
-            return _elide_middle(text, 40)
+        w = max(1, int(round(x2 - x1)))
+        h = max(1, int(round(y2 - y1)))
+        if under is None:
+            under = _under_of(canvas, Theme.BG)
+        photo = _rounded_photo(w, h, max(0, int(round(radius))), fill, under,
+                               border=outline or None, border_w=width)
+        if photo is None:
+            return canvas.create_rectangle(x1, y1, x2, y2, fill=fill,
+                                           outline=outline, width=width)
+        image = canvas.create_image(int(round(x1)), int(round(y1)),
+                                    image=photo, anchor="nw")
+        keep = getattr(canvas, "_keep", None)
+        if isinstance(keep, list):
+            keep.append(photo)
+        else:
+            setattr(canvas, "_asset_keep", photo)
+        return image
 
-    def _make_preview_text(self, parent, bg, height=3):
-        text = tk.Text(parent, height=height, wrap="word", bd=0, relief="flat",
-                       bg=bg, fg=Theme.TEXT, font=_font(10),
-                       padx=2, pady=2, highlightthickness=0, cursor="arrow")
-        text.pack(fill="both", expand=True)
-        text.tag_configure("hl", background=Theme.HL_BG, foreground=Theme.HL_FG)
-        text.tag_configure("tip", foreground=Theme.MUTED)
-        text.configure(state="disabled")
-        return text
+    def _pill(self, canvas, x1, y1, x2, y2, fill, border=None, under=None):
+        """胶囊底：直接贴一张按尺寸预渲染的圆角图。
+
+        以前用两个半圆 + 一个矩形拼，拼接处的 1px 描边会被抗锯齿咬出缺口，
+        小徽章上看就是一圈断断续续的虚线。
+        """
+        w = max(1, int(round(x2 - x1)))
+        h = max(1, int(round(y2 - y1)))
+        if under is None:
+            under = _under_of(canvas, Theme.CARD)
+        photo = _rounded_photo(w, h, h // 2, fill, under, border=border)
+        if photo is None:
+            return
+        item = canvas.create_image(int(round(x1)), int(round(y1)),
+                                   image=photo, anchor="nw")
+        keep = getattr(canvas, "_keep", None)
+        if isinstance(keep, list):
+            keep.append(photo)
+        else:
+            setattr(canvas, "_asset_keep", photo)
+        return item
+
+    def _elide_to_width(self, text, font, max_width):
+        text = text or ""
+        if max_width <= 0:
+            return ""
+        if font.measure(text) <= max_width:
+            return text
+        ellipsis = u"\u2026"
+        ell_w = font.measure(ellipsis)
+        if max_width <= ell_w:
+            return ellipsis
+        low, high, best = 0, len(text), ""
+        while low <= high:
+            mid = (low + high) // 2
+            candidate = text[:mid]
+            if font.measure(candidate) + ell_w <= max_width:
+                best = candidate
+                low = mid + 1
+            else:
+                high = mid - 1
+        return best + ellipsis
+
+    def _where_label(self, path):
+        try:
+            parts = [part for part in path.parent.parts
+                     if part not in ("/", "\\", "")]
+        except Exception:
+            parts = []
+        if not parts:
+            return str(path.parent)
+        if len(parts) >= 2:
+            return parts[-2] + u" / " + parts[-1]
+        return parts[-1]
+
+    def _type_label(self, path):
+        ext = path.suffix.lower().lstrip(".")
+        known = {"md": "MD", "markdown": "MD", "txt": "TXT", "pdf": "PDF",
+                 "doc": "DOC", "docx": "DOC", "xls": "XLS", "xlsx": "XLS",
+                 "ppt": "PPT", "pptx": "PPT", "wps": "WPS", "et": "ET",
+                 "dps": "DPS", "csv": "CSV", "json": "JSON"}
+        return known.get(ext, (ext[:3] or "FILE").upper())
+
+    def _type_name(self, path):
+        ext = path.suffix.lower().lstrip(".")
+        names = {"md": u"Markdown", "markdown": u"Markdown",
+                 "txt": u"纯文本", "pdf": u"PDF", "doc": u"Word",
+                 "docx": u"Word", "xls": u"Excel", "xlsx": u"Excel",
+                 "ppt": u"PowerPoint", "pptx": u"PowerPoint",
+                 "wps": u"WPS 文字", "csv": u"CSV", "json": u"JSON"}
+        return names.get(ext, (ext.upper() or u"文件"))
+
+    def _render_folders(self):
+        canvas = getattr(self, "folder_canvas", None)
+        if canvas is None:
+            return
+        import tkinter.font as tkfont
+        canvas.delete("all")
+        width = max(80, canvas.winfo_width())
+        if not self.folders:
+            canvas.create_text(width / 2.0, 34,
+                               text=u"还没有索引文件夹\n点右上角 + 添加",
+                               fill=Theme.FAINT, font=_font(9),
+                               anchor="n", justify="center")
+            canvas.configure(scrollregion=(0, 0, width, 90))
+            return
+        name_font = tkfont.Font(font=_font(9, "bold"))
+        path_font = tkfont.Font(font=_font(8))
+        badge_font = tkfont.Font(font=_font(8))
+        for index, folder in enumerate(self.folders):
+            y = index * self.FOLDER_ROW_H
+            row_h = self.FOLDER_ROW_H - 3
+            selected = (index == self.folder_index)
+            hover = (index == self.folder_hover)
+            row_fill = Theme.CARD
+            if selected or hover:
+                fill = Theme.SELECT if selected else Theme.NAV_HOVER
+                row_fill = fill
+                self._round_rect(canvas, 0, y, width, y + row_h, 10, fill)
+                if selected:
+                    self._round_rect(canvas, 2, y + 6, 4, y + row_h - 6, 1,
+                                     Theme.ACCENT, under=row_fill)
+            icon_x, icon_y = 8, y + 7
+            self._round_rect(canvas, icon_x, icon_y, icon_x + 28,
+                             icon_y + 28, 8, Theme.FOLDER_SOFT,
+                             under=row_fill)
+            _draw_named_icon(canvas, "folder", icon_x + 6.5, icon_y + 6.5, 15,
+                             Theme.FOLDER_COLOR, 1.6,
+                             bg=Theme.FOLDER_SOFT)
+            path = Path(folder["path"])
+            name = self._elide_to_width(path.name or folder["path"], name_font,
+                                        width - 46 - 44)
+            canvas.create_text(46, y + 6, text=name, fill=Theme.TEXT,
+                               font=name_font, anchor="nw")
+            where = self._elide_to_width(str(path), path_font, width - 46 - 40)
+            canvas.create_text(46, y + 23, text=where, fill=Theme.MUTED,
+                               font=path_font, anchor="nw")
+            count = u"%d" % folder["count"]
+            badge_w = max(22, badge_font.measure(count) + 12)
+            bx2 = width - 6
+            bx1 = bx2 - badge_w
+            self._pill(canvas, bx1, y + 10, bx2, y + 28, Theme.PREVIEW,
+                       border=Theme.BORDER, under=row_fill)
+            canvas.create_text((bx1 + bx2) / 2.0, y + 19, text=count,
+                               fill=Theme.MUTED, font=badge_font)
+        total = len(self.folders) * self.FOLDER_ROW_H
+        canvas.configure(scrollregion=(0, 0, width, total))
+
+    def _set_folder_hover(self, index):
+        if index == self.folder_hover:
+            return
+        self.folder_hover = index
+        self._render_folders()
+
+    def _on_folder_motion(self, event):
+        index = int(self.folder_canvas.canvasy(event.y) // self.FOLDER_ROW_H)
+        if 0 <= index < len(self.folders):
+            self._set_folder_hover(index)
+        else:
+            self._set_folder_hover(None)
+
+    def _on_folder_click(self, event):
+        index = int(self.folder_canvas.canvasy(event.y) // self.FOLDER_ROW_H)
+        if not (0 <= index < len(self.folders)):
+            return
+        self.folder_index = index
+        self._render_folders()
+        folder = self.folders[index]
+        self.update_status(u"已选中：%s（%d 篇），双击或按 F5 重建索引"
+                           % (_elide_middle(folder["path"], 34),
+                              folder["count"]))
+
+    def _open_selected_folder(self):
+        folder = self._selected_folder()
+        if folder:
+            open_path(folder["path"])
+
+    def _reveal_selected_folder(self):
+        folder = self._selected_folder()
+        if folder:
+            reveal_path(folder["path"])
+
+    def _close_popup(self):
+        popup = getattr(self, "_popup", None)
+        bind_id = getattr(self, "_popup_bind", None)
+        if bind_id:
+            try:
+                self.root.unbind("<Button-1>", bind_id)
+            except Exception:
+                pass
+            self._popup_bind = None
+            self._popup_armed = False
+        if popup is not None:
+            try:
+                popup.destroy()
+            except Exception:
+                pass
+            self._popup = None
+
+    def _show_folder_menu(self):
+        """“…” 弹出的小菜单。
+
+        直接画在文件夹卡内部：菜单不会超出这张白卡，四个圆角按卡片底色
+        混合就是干净的，不用跟窗口管理器抢透明色或窗口区域。
+        """
+        self._close_popup()
+        # 先把布局走完再量按钮位置：刚切页时 winfo_rooty 还是上一轮的旧值
+        self.root.update_idletasks()
+        entries = [
+            (u"打开文件夹", self._open_selected_folder, False),
+            (u"在资源管理器中显示", self._reveal_selected_folder, False),
+            None,
+            (u"移除索引", self.remove_selected, True),
+        ]
+        width = 188
+        row_h = 34
+        pad = 6
+        height = pad * 2 + sum(row_h if item else 9 for item in entries)
+
+        # 菜单本来就不会超出这张白卡，直接画在卡片内部：四个圆角按卡片
+        # 底色混合就是干净的，不用再跟窗口管理器抢透明/区域。
+        host = self.folder_card.inner
+        canvas = tk.Canvas(host, width=width, height=height, bg=Theme.CARD,
+                           highlightthickness=0, bd=0)
+        photo = _rounded_photo(width, height, 10, Theme.CARD, Theme.CARD,
+                               border=Theme.BORDER)
+        if photo is not None:
+            canvas.create_image(0, 0, image=photo, anchor="nw")
+            canvas.image = photo
+
+        y = pad
+        for entry in entries:
+            if entry is None:
+                canvas.create_line(10, y + 4, width - 10, y + 4,
+                                   fill=Theme.BORDER)
+                y += 9
+                continue
+            label, action, danger = entry
+            tag = "row%s" % y
+            bg_tag = tag + "bg"
+            canvas.create_rectangle(5, y + 1, width - 5, y + row_h - 1,
+                                    fill=Theme.CARD, outline="",
+                                    tags=(tag, bg_tag))
+            canvas.create_text(16, y + row_h / 2.0, text=label, anchor="w",
+                               fill=Theme.DANGER if danger else Theme.TEXT,
+                               font=_font(9), tags=(tag,))
+
+            def on_enter(event, rect=bg_tag):
+                canvas.itemconfigure(rect, fill=Theme.PREVIEW)
+
+            def on_leave(event, rect=bg_tag):
+                canvas.itemconfigure(rect, fill=Theme.CARD)
+
+            def on_click(event, callback=action):
+                self._close_popup()
+                callback()
+
+            canvas.tag_bind(tag, "<Enter>", on_enter)
+            canvas.tag_bind(tag, "<Leave>", on_leave)
+            canvas.tag_bind(tag, "<Button-1>", on_click)
+            y += row_h
+
+        x = (self.btn_remove.winfo_rootx() - host.winfo_rootx()
+             + self.btn_remove.winfo_width() - width)
+        y = (self.btn_remove.winfo_rooty() - host.winfo_rooty()
+             - height - 6)
+        if y < 0:
+            y = (self.btn_remove.winfo_rooty() - host.winfo_rooty()
+                 + self.btn_remove.winfo_height() + 6)
+        canvas.place(x=min(max(0, x), max(0, host.winfo_width() - width)),
+                     y=y)
+        self._popup = canvas
+        self._popup_armed = False
+        self.root.after(80, self._arm_popup_close)
+        self._popup_bind = self.root.bind("<Button-1>",
+                                          self._maybe_close_popup, add="+")
+
+    def _arm_popup_close(self):
+        if getattr(self, "_popup", None) is not None:
+            self._popup_armed = True
+
+    def _maybe_close_popup(self, event=None):
+        menu = getattr(self, "_popup", None)
+        if menu is None or not getattr(self, "_popup_armed", False):
+            return
+        try:
+            under = self.root.winfo_containing(event.x_root, event.y_root)
+        except Exception:
+            under = None
+        if under is not menu:
+            self._close_popup()
+
+    def _render_results(self):
+        canvas = getattr(self, "result_canvas", None)
+        if canvas is None:
+            return
+        canvas.delete("all")
+        self._row_keep = []
+        width = max(120, canvas.winfo_width())
+        if not self.visible_results:
+            hint = getattr(self, "_empty_hint", None)
+            if hint and getattr(self, "search_state", "") == "results":
+                canvas.create_text(
+                    width / 2.0, 34,
+                    text=u"%s\n换个关键词，或把所在文件夹加进索引" % hint,
+                    fill=Theme.FAINT, font=_font(9), anchor="n",
+                    justify="center")
+                canvas.configure(scrollregion=(0, 0, width, 90))
+            else:
+                canvas.configure(scrollregion=(0, 0, width, 1))
+            return
+        import tkinter.font as tkfont
+        name_font = tkfont.Font(font=_font(10, "bold"))
+        meta_font = tkfont.Font(font=_font(8))
+        snip_font = tkfont.Font(font=_font(8.625))
+        for index, item in enumerate(self.visible_results):
+            self._draw_result_row(canvas, index, item,
+                                  index * self.RESULT_ROW_H, width,
+                                  name_font, meta_font, snip_font)
+        total = len(self.visible_results) * self.RESULT_ROW_H
+        canvas.configure(scrollregion=(0, 0, width, total))
+
+    def _draw_result_row(self, canvas, index, item, y, width,
+                         name_font, meta_font, snip_font):
+        row_h = self.RESULT_ROW_H - 2
+        selected = (index == self.sel_index)
+        hover = (index == self.hover_index)
+        row_fill = Theme.CARD
+        if selected or hover:
+            fill = Theme.SELECT if selected else Theme.NAV_HOVER
+            row_fill = fill
+            self._round_rect(canvas, 2, y, width - 2, y + row_h, 10, fill)
+            if selected:
+                self._round_rect(canvas, 2, y + 6, 4, y + row_h - 6, 1,
+                                 Theme.ACCENT, under=row_fill)
+
+        path = Path(item["path"])
+        is_dir = bool(item.get("is_dir"))
+        if is_dir:
+            bg, fg = Theme.FOLDER_SOFT, Theme.FOLDER_COLOR
+        elif path.suffix.lower() in (".md", ".markdown"):
+            bg, fg = Theme.MD_SOFT, Theme.MD_COLOR
+        else:
+            bg, fg = Theme.TXT_SOFT, Theme.TXT_COLOR
+        icon_y = y + (row_h - 30) // 2
+        self._round_rect(canvas, 10, icon_y, 40, icon_y + 30, 8, bg,
+                         under=row_fill)
+        if is_dir:
+            _draw_named_icon(canvas, "folder", 17, icon_y + 7, 16, fg, 1.6,
+                             bg=bg)
+        else:
+            canvas.create_text(25, icon_y + 15, text=self._type_label(path),
+                               fill=fg, font=_font(7, "bold"), anchor="center")
+
+        text_x = 52
+        right = width - 10
+        where = self._where_label(path)
+        where_text = self._elide_to_width(where, meta_font, 150)
+        where_w = meta_font.measure(where_text)
+        name_max = max(40, right - text_x - where_w - 14)
+        canvas.create_text(text_x, y + 9,
+                           text=self._elide_to_width(path.name or str(path),
+                                                     name_font, name_max),
+                           fill=Theme.TEXT, font=name_font, anchor="nw")
+        canvas.create_text(right, y + 10, text=where_text, fill=Theme.MUTED,
+                           font=meta_font, anchor="ne")
+        self._draw_snippet(canvas, text_x, y + 31, item.get("snippet") or "",
+                           right - text_x, snip_font)
+
+    def _draw_snippet(self, canvas, x, y, text, max_width, font):
+        if not text:
+            return
+        cursor = x
+        limit = x + max_width
+        for segment in re.split(r"(\[\[.*?\]\])", text):
+            if not segment:
+                continue
+            highlight = segment.startswith("[[") and segment.endswith("]]")
+            word = segment[2:-2] if highlight else segment
+            word = " ".join(word.split())
+            if not word:
+                continue
+            remaining = limit - cursor
+            if remaining <= 6:
+                break
+            if font.measure(word) > remaining:
+                canvas.create_text(cursor, y,
+                                   text=self._elide_to_width(word, font,
+                                                             remaining),
+                                   fill=Theme.MUTED, font=font, anchor="nw")
+                break
+            word_w = font.measure(word)
+            if highlight:
+                line_h = font.metrics("linespace")
+                canvas.create_rectangle(cursor - 1, y, cursor + word_w + 1,
+                                        y + line_h, fill=Theme.HL_BG,
+                                        outline="")
+                canvas.create_text(cursor, y, text=word, fill=Theme.HL_FG,
+                                   font=font, anchor="nw")
+            else:
+                canvas.create_text(cursor, y, text=word, fill=Theme.MUTED,
+                                   font=font, anchor="nw")
+            cursor += word_w
+
+    def _set_result_hover(self, index):
+        if index == self.hover_index:
+            return
+        self.hover_index = index
+        self._render_results()
+
+    def _on_result_motion(self, event):
+        index = int(self.result_canvas.canvasy(event.y) // self.RESULT_ROW_H)
+        if 0 <= index < len(self.visible_results):
+            self._set_result_hover(index)
+        else:
+            self._set_result_hover(None)
+
+    def _on_result_click(self, event):
+        index = int(self.result_canvas.canvasy(event.y) // self.RESULT_ROW_H)
+        if not (0 <= index < len(self.visible_results)):
+            return
+        self._select_result(index, focus=True)
+
+    def _on_result_context(self, event):
+        index = int(self.result_canvas.canvasy(event.y) // self.RESULT_ROW_H)
+        if not (0 <= index < len(self.visible_results)):
+            return
+        self._select_result(index)
+        is_dir = bool(self.visible_results[index].get("is_dir"))
+        self.menu.entryconfigure(0,
+                                 label=u"打开文件夹" if is_dir else u"打开文件")
+        try:
+            self.menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            self.menu.grab_release()
+
+    def _on_result_wheel(self, event):
+        steps = int(-event.delta / 120) * 3 or (-1 if event.delta > 0 else 1)
+        self.result_canvas.yview_scroll(steps, "units")
+        return "break"
+
+    def _move_selection(self, delta):
+        if not self.visible_results:
+            return "break"
+        current = self.sel_index if self.sel_index is not None else 0
+        self._select_result(current + delta, focus=True)
+        return "break"
+
+    def _select_result(self, index, focus=False):
+        if not self.visible_results:
+            return
+        index = max(0, min(len(self.visible_results) - 1, index))
+        self.sel_index = index
+        self._render_results()
+        if focus:
+            self.result_canvas.focus_set()
+            self._scroll_to(index)
+        self._update_preview(self.visible_results[index])
+
+    def _scroll_to(self, index):
+        try:
+            total = max(1, len(self.visible_results) * self.RESULT_ROW_H)
+            top = self.result_canvas.canvasy(0)
+            height = self.result_canvas.winfo_height()
+            y = index * self.RESULT_ROW_H
+            if y < top:
+                self.result_canvas.yview_moveto(y / float(total))
+            elif y + self.RESULT_ROW_H > top + height:
+                self.result_canvas.yview_moveto(
+                    (y + self.RESULT_ROW_H - height) / float(total))
+        except Exception:
+            pass
+
+    def _selected_item(self):
+        if self.sel_index is None:
+            return None
+        try:
+            return self.visible_results[self.sel_index]
+        except (IndexError, TypeError):
+            return None
+
+    def _update_preview(self, item):
+        import tkinter.font as tkfont
+        path = Path(item["path"])
+        self.pv_name.configure(text=path.name or str(path))
+        meta_font = tkfont.Font(font=_font(8))
+        self.pv_path.configure(
+            text=self._elide_to_width(self._where_label(path), meta_font, 220))
+        for child in self.pv_meta.winfo_children():
+            child.destroy()
+        chips = []
+        if item.get("is_dir"):
+            chips = [u"文件夹"]
+        else:
+            chips.append(self._type_name(path))
+            try:
+                chips.append(_human_size(os.path.getsize(str(path))))
+            except OSError:
+                pass
+            try:
+                chips.append(time.strftime("%Y-%m-%d",
+                                           time.localtime(os.path.getmtime(
+                                               str(path)))))
+            except OSError:
+                pass
+        for text in chips:
+            chip_w = meta_font.measure(text) + 14
+            chip_h = 18
+            chip = tk.Canvas(self.pv_meta, width=chip_w, height=chip_h,
+                             bg=Theme.PREVIEW, highlightthickness=0, bd=0)
+            self._pill(chip, 0, 0, chip_w, chip_h, Theme.CARD,
+                       border=Theme.BORDER)
+            chip.create_text(chip_w / 2.0, chip_h / 2.0, text=text,
+                             fill=Theme.MUTED, font=meta_font)
+            chip.pack(side="left", padx=(0, 6))
+
+        self.pv_text.configure(state="normal")
+        self.pv_text.delete("1.0", "end")
+        if item.get("is_dir"):
+            self.pv_text.insert("end", u"这是一个文件夹。")
+            self.pv_text.insert("end", u"\n直接包含：%s" % _dir_summary(path))
+        else:
+            for segment in re.split(r"(\[\[.*?\]\])",
+                                    item.get("snippet") or ""):
+                if segment.startswith("[[") and segment.endswith("]]"):
+                    self.pv_text.insert("end", segment[2:-2], "hl")
+                else:
+                    self.pv_text.insert("end", segment)
+        self.pv_text.configure(state="disabled")
+        for button in (self.pv_open_btn, self.pv_copy_btn):
+            button.set_enabled(True)
 
     def _fade_in_window(self):
         """窗口整体从透明淡到不透明，约 160ms。
@@ -5327,7 +5925,7 @@ class SearchWindow:
         # 等选中块滑完再重建界面：立刻重建的话，动画还没播完控件就被销毁了，
         # 看上去就跟没做动效一样
         self.update_status(u"正在切换外观…")
-        self.root.after(140, lambda: self._apply_theme(mode=mode))
+        self.root.after(95, lambda: self._apply_theme(mode=mode))
 
     def _switch_theme(self, mode):
         """旧名字，保留给验证脚本调用。"""
@@ -5389,16 +5987,10 @@ class SearchWindow:
             return
         self._pending_theme = (self._query(), self.page)
         self._pending_note = note
-        # 顺序很关键：先用「当前」主题把画面冻住，再改 Theme。
-        # 之前是先改颜色再抓图，抓到的已经是半新半旧的窗口，遮罩本身就是花的。
-        self._show_switch_veil()
         Theme.apply("mac", mode or Theme.MODE)
         _save_setting("mode", Theme.MODE)
         self._stage = tk.Frame(self.root, bg=Theme.BG)
         self._host = self._stage
-        self.root.configure(bg=Theme.BG)
-        set_titlebar_dark(self.root, Theme.MODE == "dark")
-        self.apply_window_icon(dark=(Theme.MODE == "dark"))
         self._ready = False
         self._rebuild_queue = [self._step_reset, self._step_shell,
                                self._step_page_search, self._step_page_theme,
@@ -5406,21 +5998,35 @@ class SearchWindow:
         self.root.after(1, self._rebuild_next)
 
     def _swap_in_ui(self):
-        """把新界面换上去：旧的连同 stage 一起收掉，只留新的那一套。"""
+        """把新界面铺在旧 stage 底下，让它在完全被遮挡的状态下拿到真实尺寸。"""
         stage = getattr(self, "_stage", None)
         if stage is None:
-            return
-        for child in self.root.winfo_children():
-            if child is not stage:
-                child.destroy()
-        stage.pack(fill="both", expand=True)
+            return None
+        old_stage = getattr(self, "_active_stage", None)
+        stage.place(x=0, y=0, relwidth=1, relheight=1)
+        stage.lower()
+        if old_stage is not None:
+            try:
+                old_stage.lift()
+            except Exception:
+                pass
         self._stage = None
-        self._host = self.root
-        self._fade_out_veil()
-        queued = getattr(self, "_queued_mode", None)
-        if queued and queued != Theme.MODE:
-            self._queued_mode = None
-            self.root.after(1, lambda: self._apply_theme(mode=queued))
+        self._host = stage
+        return stage
+
+    def _destroy_old_ui(self, keep_stage):
+        """新 stage 全部画完后：同步改标题栏色 → 原子 lift() 翻面 → 销毁旧界面。"""
+        self.root.configure(bg=Theme.BG)
+        set_titlebar_dark(self.root, Theme.MODE == "dark", immediate=True)
+        keep_stage.lift()
+        self._active_stage = keep_stage
+        for child in self.root.winfo_children():
+            if child is not keep_stage:
+                try:
+                    child.destroy()
+                except Exception:
+                    pass
+        self.apply_window_icon(dark=(Theme.MODE == "dark"))
 
     def _rebuild_next(self):
         queue = getattr(self, "_rebuild_queue", None)
@@ -5457,11 +6063,9 @@ class SearchWindow:
 
     def _step_finish(self):
         keep_query, page = getattr(self, "_pending_theme", ("", "search"))
-        # 分帧重建走的是这一步，不经过 _build_pages，所以叠放也得在补齐一次，
-        # 否则新界面里三页都没有几何尺寸，换完主题整页是 1×1 的空壳
         self._stack_pages()
         self._finish_build()
-        self._swap_in_ui()
+        stage = self._swap_in_ui()
         self.show_page(page, focus=False)
         self.placeholder_active = True
         note = getattr(self, "_pending_note", None)
@@ -5470,12 +6074,28 @@ class SearchWindow:
             self.update_status(note)
         if keep_query:
             self.placeholder_active = False
-            self.entry.configure(fg=Theme.TEXT, insertwidth=2,
-                                 insertbackground=Theme.TEXT)
-            self.entry.delete(0, "end")
-            self.entry.insert(0, keep_query)
+            self.hero_entry.configure(fg=Theme.TEXT, insertwidth=2,
+                                      insertbackground=Theme.TEXT)
+            self.hero_entry.delete(0, "end")
+            self.hero_entry.insert(0, keep_query)
+            self.top_entry.delete(0, "end")
+            self.top_entry.insert(0, keep_query)
             self._sync_clear_button()
             self.run_search()
+        try:
+            self.root.update_idletasks()
+            active_page = self.pages.get(page)
+            if active_page is not None:
+                _flush_panels(active_page)
+                self.root.update_idletasks()
+        except Exception:
+            pass
+        if stage is not None:
+            self._destroy_old_ui(stage)
+        queued = getattr(self, "_queued_mode", None)
+        if queued and queued != Theme.MODE:
+            self._queued_mode = None
+            self.root.after(1, lambda: self._apply_theme(mode=queued))
 
     # ------------------------------------------------------------ 输入框
     _NAV_KEYS = ("Left", "Right", "Up", "Down", "Home", "End", "Prior", "Next",
@@ -5483,148 +6103,210 @@ class SearchWindow:
                  "Control_L", "Control_R", "Alt_L", "Alt_R", "Caps_Lock",
                  "Super_L", "Super_R", "Menu", "KP_Enter")
 
-    def _on_focus_in(self, event=None):
-        self.field.set_border(Theme.ACCENT)
+    def _on_focus_in(self, event=None, field=None):
+        if field is not None:
+            field.set_border(Theme.ACCENT)
+            set_glow = getattr(field, "set_glow", None)
+            if set_glow is not None:
+                set_glow(True)
         self._sync_clear_button()
 
-    def _on_focus_out(self, event=None):
-        self.field.set_border(Theme.FIELD_BORDER)
-        if not self.placeholder_active and not self.entry.get().strip():
-            self.entry.delete(0, "end")
-            self.entry.insert(0, self.PLACEHOLDER)
-            self.entry.configure(fg=Theme.FAINT, insertwidth=1,
-                                 insertbackground=Theme.FIELD)
-            self.placeholder_active = True
+    def _on_focus_out(self, event=None, field=None):
+        if field is not None:
+            field.set_border(Theme.FIELD_BORDER)
+            set_glow = getattr(field, "set_glow", None)
+            if set_glow is not None:
+                set_glow(False)
+        if event is not None and event.widget is self.hero_entry:
+            if not self.hero_entry.get().strip():
+                self._restore_placeholder()
         self._sync_clear_button()
 
     def _on_key_press(self, event):
-        """第一次真正输入时才抹掉占位提示，避免一进窗口提示就消失。"""
         if not self.placeholder_active:
             return
         if event.keysym in self._NAV_KEYS:
             return
-        self.entry.delete(0, "end")
-        self.entry.configure(fg=Theme.TEXT, insertwidth=2,
-                             insertbackground=Theme.TEXT)
-        self.placeholder_active = False
+        self._clear_placeholder()
         self._sync_clear_button()
 
-    def _paint_clear_button(self, hover=False):
-        """画清除按钮：悬停时给一个圆底，平时只有图标。
-
-        15px 的线稿图标在浅灰上跟"文字 ×"几乎没区别，所以底色用 MUTED、
-        尺寸提到 16，再加一层悬停圆底，才像一个能点的控件。
-        """
-        self.clear_btn.delete("all")
+    def _paint_clear_button(self, canvas, hover=False):
+        canvas._hover = hover
+        canvas.delete("all")
         if hover:
             disc = _rounded_photo(20, 20, 10, Theme.BTN_HOVER, Theme.FIELD)
             if disc is not None:
-                self.clear_btn.create_image(1, 1, image=disc, anchor="nw")
-                self.clear_btn.disc = disc
-        photo = _asset_icon("x-glass", 16,
-                            Theme.TEXT if hover else Theme.MUTED, Theme.FIELD)
-        if photo is None:
-            return
-        self.clear_btn.create_image(11, 11, image=photo, anchor="center")
-        self.clear_btn.image = photo
+                canvas.create_image(1, 1, image=disc, anchor="nw")
+                canvas.disc = disc
+        photo = _asset_icon("x-glass", 12,
+                            Theme.TEXT if hover else Theme.MUTED,
+                            Theme.FIELD)
+        if photo is not None:
+            canvas.create_image(11, 11, image=photo, anchor="center")
+            canvas.image = photo
 
     def _sync_clear_button(self):
-        visible = (not self.placeholder_active) and bool(self.entry.get().strip())
-        if visible:
-            self._paint_clear_button()
-            self.clear_btn.place(relx=1.0, x=-10, rely=0.5, anchor="e")
-            # 输入框比按钮后创建，默认盖在它上面；不显式抬一下，× 就被 Entry 压住了。
-            # Canvas 的 lift 是"抬画布内的图元"，这里要抬控件本身，走原始 Tcl raise
-            self.clear_btn.tk.call("raise", self.clear_btn._w)
-        else:
-            self.clear_btn.place_forget()
+        for clear, attr, is_placeholder in self.clear_buttons:
+            entry = getattr(self, attr, None)
+            if entry is None:
+                continue
+            has_value = bool(entry.get().strip())
+            if is_placeholder and self.placeholder_active:
+                has_value = False
+            if has_value:
+                self._paint_clear_button(clear, getattr(clear, "_hover", False))
+            else:
+                clear.delete("all")
+
+    def _active_entry(self):
+        if getattr(self, "search_state", "empty") == "results":
+            return self.top_entry
+        return self.hero_entry
+
+    def _query(self):
+        entry = self._active_entry()
+        if entry is self.hero_entry and self.placeholder_active:
+            return ""
+        return entry.get().strip()
+
+    def _clear_placeholder(self):
+        if not self.placeholder_active:
+            return
+        self.placeholder_active = False
+        self.hero_entry.delete(0, "end")
+        self.hero_entry.configure(fg=Theme.TEXT, insertwidth=2,
+                                  insertbackground=Theme.TEXT)
+
+    def _restore_placeholder(self):
+        self.placeholder_active = True
+        self.hero_entry.delete(0, "end")
+        self.hero_entry.insert(0, self.PLACEHOLDER_HERO)
+        self.hero_entry.configure(fg=Theme.FAINT, insertwidth=1,
+                                  insertbackground=Theme.FIELD)
 
     def _focus_entry(self):
         if self.page != "search":
             self.show_page("search", focus=False)
-        self.entry.focus_set()
-        if not self.placeholder_active:
-            self.entry.select_range(0, "end")
+        entry = self._active_entry()
+        entry.focus_set()
+        if entry is self.top_entry and entry.get():
+            entry.select_range(0, "end")
         return "break"
 
-    def _query(self):
-        if self.placeholder_active:
-            return ""
-        return self.entry.get().strip()
+    def _submit_hero(self):
+        query = self.hero_entry.get().strip()
+        if self.placeholder_active or not query:
+            return
+        self.run_search()
+        if self.search_state == "results":
+            self.top_entry.focus_set()
+            self.top_entry.icursor("end")
 
     def clear_search(self):
-        self.entry.delete(0, "end")
         self.placeholder_active = False
-        self._on_focus_out()
-        self.entry.focus_set()
+        self.hero_entry.delete(0, "end")
+        self.top_entry.delete(0, "end")
+        self._restore_placeholder()
         self._reset_results()
+        self._enter_empty_state()
         self._show_empty(self.EMPTY_TEXT)
-        self._sync_recent_visibility()
         self._sync_clear_button()
+        self.hero_entry.focus_set()
         self.update_status(u"就绪")
 
     # ------------------------------------------------------------ 状态与列表
     def update_status(self, text):
-        self.status.configure(text=text)
+        self._status_text = text
+        try:
+            self.status.configure(text=text)
+        except Exception:
+            pass
 
     def refresh_folders(self):
         self.folders = self.store.list_folders()
-        self.folder_tree.delete(*self.folder_tree.get_children())
-        for index, folder in enumerate(self.folders):
-            # 前面留一个空格：和结果表一样，行首文字别贴着圆角边缘
-            self.folder_tree.insert("", "end", iid=str(index),
-                                    text=u" %s　（%d）" % (
-                                        # 衬线体比黑体宽，22 个字符会把末尾的计数顶出去
-                                        _elide_middle(folder["path"], 18),
-                                        folder["count"]))
-
+        if self.folders:
+            if self.folder_index is None or self.folder_index >= len(self.folders):
+                self.folder_index = 0
+        else:
+            self.folder_index = None
         data = self.store.stats()
         self.folder_count.configure(text=u"%d 个" % len(self.folders))
-        self.summary.configure(text=u"已索引 %d 篇文档　·　%d 个子文件夹　·　%s"
-                                    % (data["documents"], data["directories"],
-                                       _human_size(data["db_bytes"])))
+        values = (("docs", u"%d" % data["documents"]),
+                  ("dirs", u"%d" % data["directories"]),
+                  ("size", _human_size(data["db_bytes"])))
+        for key, text in values:
+            if key in self.metrics:
+                self.metrics[key].configure(text=text)
+        self.folder_size.configure(text=_human_size(data["db_bytes"]))
+        self.hero_status.configure(text=u"已索引 %d 篇文档 · %d 个文件夹 · %s"
+                                        % (data["documents"], data["directories"],
+                                           _human_size(data["db_bytes"])))
+        self._render_folders()
         if self.db_label is not None:
-            self.db_label.configure(text=u"%d 篇文档　·　%s"
+            self.db_label.configure(text=u"%d 篇文档 · %s"
                                          % (data["documents"],
                                             _human_size(data["db_bytes"])))
-        if self.folders:
-            self.folder_empty.place_forget()
-        else:
-            self.folder_empty.place(relx=0.5, rely=0.42, anchor="center")
 
     def _selected_folder(self):
-        selection = self.folder_tree.selection()
-        if not selection:
+        if self.folder_index is None:
             return None
         try:
-            return self.folders[int(selection[0])]
-        except (IndexError, ValueError):
+            return self.folders[self.folder_index]
+        except (IndexError, TypeError):
             return None
 
-    def _on_folder_select(self, event=None):
-        self._refresh_row_masks()
-        folder = self._selected_folder()
-        if folder:
-            self.update_status(u"已选中：%s（%d 篇），双击或按 F5 重建索引"
-                               % (_elide_middle(folder["path"], 34), folder["count"]))
+    def _show_empty(self, text=None):
+        """空态文案：默认给大字 + 说明 + 示例；无结果只换标题。"""
+        text = self.EMPTY_TEXT if text is None else text
+        default = (text == self.EMPTY_TEXT)
+        self.hero_title.configure(
+            text=text,
+            fg=Theme.TEXT if default else Theme.MUTED,
+            font=_font(24, None, FONT_ROLE_DISPLAY) if default
+            else _font(12))
+        self.hero_sub.configure(
+            text=u"文件名、文件夹名、正文，一次搜完。只在本机，不联网。"
+            if default else u"换个关键词，或先在左侧把所在文件夹加进索引")
+        if default:
+            if not self.hero_examples.winfo_manager():
+                self.hero_examples.pack(pady=(14, 0), before=self.hero_status)
+        else:
+            self.hero_examples.pack_forget()
+        self._render_recent(default)
 
-    def _show_empty(self, text):
-        self.empty.configure(text=text)
-        self.empty.place(relx=0.5, rely=0.42, anchor="center")
+    def _enter_empty_state(self, text=None):
+        self.search_state = "empty"
+        self.results_card.pack_forget()
+        self.head_wrap.pack_forget()
+        if not self.hero_panel.winfo_manager():
+            self.hero_panel.pack(fill="both", expand=True)
+        if text is not None:
+            self._show_empty(text)
 
-    def _hide_empty(self):
-        self.empty.place_forget()
+    def _enter_results_state(self, query=None):
+        if query is None:
+            query = self._query()
+        self.search_state = "results"
+        self.hero_panel.pack_forget()
+        if not self.head_wrap.winfo_manager():
+            self.head_wrap.pack(fill="x", before=self.workspace)
+        if not self.results_card.winfo_manager():
+            self.results_card.pack(fill="both", expand=True)
+        target = query or ""
+        if self.top_entry.get() != target:
+            self.top_entry.delete(0, "end")
+            self.top_entry.insert(0, target)
+        self.top_entry.configure(fg=Theme.TEXT, insertwidth=2,
+                                 insertbackground=Theme.TEXT)
+        self._sync_clear_button()
 
     def _set_busy(self, busy):
         self.busy = busy
         for button in (self.btn_add, self.btn_refresh, self.btn_remove):
-            button.set_enabled(not busy)
+            if hasattr(button, "set_enabled"):
+                button.set_enabled(not busy)
         if busy:
-            self.progress.pack(side="right")
-            self.progress.start(12)
-        else:
-            self.progress.stop()
-            self.progress.pack_forget()
+            self.update_status(u"正在处理…")
 
     # ------------------------------------------------------------ 检索
     def schedule_search(self, event=None):
@@ -5634,19 +6316,32 @@ class SearchWindow:
             240, lambda: self.run_search(remember=False))
 
     def _reset_results(self):
-        self.tree.delete(*self.tree.get_children())
-        self._hover_iid = None
         self.results = []
-        self.result_count.configure(text="")
+        self.visible_results = []
+        self.sel_index = None
+        self.hover_index = None
+        self._empty_hint = None
+        if hasattr(self, "result_canvas"):
+            self.result_canvas.delete("all")
+            self.result_canvas.configure(scrollregion=(0, 0, 1, 1))
+        if hasattr(self, "result_count"):
+            self.result_count.configure(text="")
+        self._clear_preview()
+
+    def _clear_preview(self):
+        if not hasattr(self, "pv_name"):
+            return
         self.pv_name.configure(text=u"预览")
         self.pv_path.configure(text="")
+        for child in self.pv_meta.winfo_children():
+            child.destroy()
         self.pv_text.configure(state="normal")
         self.pv_text.delete("1.0", "end")
-        self.pv_text.insert("1.0", self.TIPS, "tip")
         self.pv_text.configure(state="disabled")
+        for button in (self.pv_open_btn, self.pv_copy_btn):
+            button.set_enabled(False)
 
     def _remember_query(self, query):
-        """把这次的关键词记到设置里，最多留 5 条，重复的提到最前面。"""
         query = (query or "").strip()
         if len(query) < 2:
             return
@@ -5654,86 +6349,66 @@ class SearchWindow:
             recent = list(_load_settings().get("recent") or [])
         except Exception:
             recent = []
-        # 去掉"半截词"：记 123 的时候，之前误记的 1、12 一并清掉
         recent = [item for item in recent
                   if item != query and not query.startswith(item)]
         recent.insert(0, query)
         _save_setting("recent", recent[:5])
         self._render_recent()
 
-    def _render_recent(self):
-        """重画最近搜索。输入框里有字时整条隐藏，不跟结果抢地方。"""
-        # 整条子控件全清掉：只清 chips 的话，每画一次就多留一个「最近」标签，
-        # 点几下搜索框就能堆出七八个"最近 最近 最近…"
-        for child in self.recent_bar.winfo_children():
+    def _render_recent(self, full=True):
+        for child in self.hero_recent.winfo_children():
             child.destroy()
         self.recent_chips = []
         try:
             recent = list(_load_settings().get("recent") or [])
         except Exception:
             recent = []
-        if not recent or self._query():
+        if not full or not recent:
             return
-        # 先把「清空」贴到最右边占位，再从左往右排标签：先 pack 的优先占位，
-        # 这样标签再多也不会把清空挤着跑
-        clear = tk.Label(self.recent_bar, text=u"清空", bg=Theme.BG,
-                         fg=Theme.FAINT, font=_font(9), cursor="hand2",
-                         bd=0, highlightthickness=0)
-        clear.pack(side="right", padx=(6, 0))
-        clear.bind("<Button-1>", lambda event: self._clear_recent())
-        clear.bind("<Enter>", lambda event: clear.configure(fg=Theme.MUTED))
-        clear.bind("<Leave>", lambda event: clear.configure(fg=Theme.FAINT))
-        self.recent_chips.append(clear)
-
-        tk.Label(self.recent_bar, text=u"最近搜索", bg=Theme.BG, fg=Theme.FAINT,
-                 font=_font(9)).pack(side="left", padx=(0, 8))
+        tk.Label(self.hero_recent, text=u"最近", bg=Theme.BG, fg=Theme.MUTED,
+                 font=_font(8)).pack(side="left", padx=(0, 6))
         for word in recent[:5]:
-            chip = Chip(self.recent_bar, word, self._use_recent, under=Theme.BG,
+            chip = Chip(self.hero_recent, word, self._use_recent,
+                        under=Theme.BG, height=28, font_size=8.25, pad_x=9,
                         on_delete=self._forget_recent)
             chip.pack(side="left", padx=(0, 6))
             self.recent_chips.append(chip)
-
+        clear = tk.Label(self.hero_recent, text=u"清空", bg=Theme.BG,
+                         fg=Theme.MUTED, font=_font(8), padx=6, pady=4,
+                         cursor="hand2")
+        clear.pack(side="left", padx=(2, 0))
+        clear.bind("<Button-1>", lambda event: self._clear_recent())
 
     def _forget_recent(self, word):
-        """删掉一条最近搜索。"""
         try:
-            recent = [w for w in (_load_settings().get("recent") or []) if w != word]
+            recent = [w for w in (_load_settings().get("recent") or [])
+                      if w != word]
         except Exception:
             recent = []
         _save_setting("recent", recent)
         self._render_recent()
 
     def _clear_recent(self):
-        """清空全部最近搜索。"""
         _save_setting("recent", [])
         self._render_recent()
 
     def _sync_recent_visibility(self):
-        """输入框空着才画最近搜索；行高固定，所以这里只换内容，不改布局。"""
-        if self._query():
-            for child in self.recent_bar.winfo_children():
-                child.destroy()
-            self.recent_chips = []
-            return
-        self._render_recent()
+        self._render_recent(self.search_state == "empty" and not self._query())
 
     def _use_recent(self, word):
-        self.placeholder_active = False
-        self.entry.delete(0, "end")
-        self.entry.configure(fg=Theme.TEXT, insertwidth=2)
-        self.entry.insert(0, word)
-        self._sync_clear_button()
+        self._clear_placeholder()
+        self.hero_entry.delete(0, "end")
+        self.hero_entry.insert(0, word)
+        self.hero_entry.configure(fg=Theme.TEXT, insertwidth=2)
+        self.top_entry.delete(0, "end")
+        self.top_entry.insert(0, word)
         self.run_search()
 
     def run_search(self, remember=True):
-        """执行检索。
-
-        remember=False 用于输入防抖触发的那次：用户还在打字，1、12、123 会连续
-        触发三次检索，如果每次都记一笔，最近搜索里就全是半截词。
-        """
         query = self._query()
-        self._reset_results()
         if not query:
+            self._reset_results()
+            self._enter_empty_state()
             self._show_empty(self.EMPTY_TEXT)
             self.update_status(u"就绪")
             return
@@ -5741,15 +6416,13 @@ class SearchWindow:
         started = time.time()
         self.results = self.store.search(query)
         self._elapsed_ms = max(1, int((time.time() - started) * 1000))
+        self._enter_results_state(query)
         self._fill_results()
         if remember:
             self._remember_query(query)
-        if self._visible_results():
-            self._hide_empty()
+        if self.visible_results:
+            self._select_result(0)
             self.update_status(u"找到 %d 条结果" % len(self.results))
-            if self.tree.get_children():
-                self.tree.selection_set("0")
-                self.tree.focus("0")
         else:
             picked = self.result_filter
             hint = u"没有找到包含「%s」的文件或文件夹" % query
@@ -5757,11 +6430,11 @@ class SearchWindow:
                 hint = u"「%s」没有匹配的文件夹" % query
             elif picked == "file":
                 hint = u"「%s」没有匹配的文件" % query
-            self._show_empty(hint + u"\n换个关键词，或先在左侧把所在文件夹加进索引")
+            # 停在结果态，保留顶部搜索框，用户可以直接改关键词
+            self._show_results_empty(hint)
             self.update_status(u"没有匹配结果")
 
     def _visible_results(self):
-        """按当前的「全部 / 文件 / 文件夹」筛选，返回要显示的那些结果。"""
         picked = getattr(self, "result_filter", "all")
         if picked == "file":
             return [item for item in self.results if not item.get("is_dir")]
@@ -5769,131 +6442,119 @@ class SearchWindow:
             return [item for item in self.results if item.get("is_dir")]
         return list(self.results)
 
+    def _show_results_empty(self, hint):
+        """结果态下的空列表：隐藏预览，在列表里给一句提示。"""
+        self.visible_results = []
+        self.sel_index = None
+        self.hover_index = None
+        win = getattr(self, "_preview_win", None)
+        if win is not None:
+            self.results_card.canvas.itemconfigure(win, state="hidden")
+            self.results_card.reserved = 0
+            self.results_card._redraw()
+        self._preview_visible = False
+        self.result_count.configure(text=u"0 条")
+        self._clear_preview()
+        self._empty_hint = hint
+        self._render_results()
+
+    def _place_preview(self, event=None):
+        """把贴边预览条放到卡片底部，并把内容区高度相应让出来。"""
+        card = getattr(self, "results_card", None)
+        win = getattr(self, "_preview_win", None)
+        if card is None or win is None:
+            return
+        if not getattr(self, "_preview_visible", True):
+            return
+        canvas = card.canvas
+        width = canvas.winfo_width()
+        height = canvas.winfo_height()
+        if width < 2 or height < 2:
+            return
+        need = self.preview.winfo_reqheight()
+        if need < 40:
+            return
+        if card.reserved != need:
+            card.reserved = need
+            card._redraw()
+        canvas.coords(win, 0, max(0, height - need))
+        canvas.itemconfigure(win, width=width, height=need)
+
+    def _ensure_preview(self):
+        win = getattr(self, "_preview_win", None)
+        if win is None:
+            return
+        self.results_card.canvas.itemconfigure(win, state="normal")
+        self._preview_visible = True
+        self._place_preview()
+
     def _fill_results(self):
-        """把筛选后的结果铺进表格。切换筛选、重新检索都走这里。"""
-        # _reset_results 会把 self.results 一起清空，这里先算好再还原
-        visible = self._visible_results()
-        kept = self.results
-        self._reset_results()
-        self.results = kept
-        for index, item in enumerate(visible):
-            path = Path(item["path"])
-            tags = ()
-            if Theme.USE_ZEBRA and index % 2:
-                tags = ("odd",)
-            is_dir = item.get("is_dir")
-            self.tree.insert("", "end", iid=str(index), tags=tags,
-                             values=("",
-                                     u"文件夹" if is_dir else u"文件",
-                                     path.name,
-                                     path.parent.name or str(path.parent),
-                                     _gui_snippet(item["snippet"])))
-        if Theme.USE_ZEBRA:
-            self.tree.tag_configure("odd", background=Theme.ZEBRA)
+        self.visible_results = self._visible_results()
+        self.sel_index = 0 if self.visible_results else None
+        self.hover_index = None
+        self._empty_hint = None
+        if self.visible_results:
+            self._ensure_preview()
+        try:
+            self.result_canvas.yview_moveto(0)
+        except Exception:
+            pass
+        self._render_results()
         total = len(self.results)
-        shown = len(visible)
+        shown = len(self.visible_results)
         if total:
-            text = u"%d 条" % total if shown == total else u"%d / %d 条" % (shown, total)
-            self.result_count.configure(text=u"%s　·　%d 毫秒"
-                                             % (text, getattr(self, "_elapsed_ms", 1)))
+            text = u"%d 条" % total if shown == total \
+                else u"%d / %d 条" % (shown, total)
+            elapsed = getattr(self, "_elapsed_ms", 0)
+            if elapsed:
+                text += u" · %d 毫秒" % elapsed
+            self.result_count.configure(text=text)
         else:
-            self.result_count.configure(text=u"0 条")
-        self._refresh_row_masks()
+            self.result_count.configure(text="")
+        if self.visible_results:
+            self._select_result(0)
 
     def set_result_filter(self, key):
-        """切换结果筛选。不发新查询，只重铺表格。"""
         if key == getattr(self, "result_filter", "all"):
             return
         self.result_filter = key
         if not self.results:
             return
         self._fill_results()
-        if self.tree.get_children():
-            self._hide_empty()
-            self.tree.selection_set("0")
-            self.tree.focus("0")
+        if self.visible_results:
+            self._select_result(0)
         else:
-            self._show_empty(u"当前筛选下没有结果\n换成「全部」试试")
+            self._show_results_empty(u"当前筛选下没有结果，换成「全部」试试")
+            self.update_status(u"没有匹配结果")
 
     def _jump_to_results(self, event=None):
-        if self.results:
-            self.tree.focus_set()
-            if not self.tree.selection():
-                self.tree.selection_set("0")
+        if self.search_state == "results" and self.visible_results:
+            self._select_result(0, focus=True)
         return "break"
 
-    def _on_result_select(self, event=None):
-        self._refresh_row_masks()
-        selection = self.tree.selection()
-        if not selection:
-            return
-        try:
-            item = self.results[int(selection[0])]
-        except (IndexError, ValueError):
-            return
-        path = Path(item["path"])
-        self.pv_name.configure(text=path.name)
-        self.pv_path.configure(text=self._fit_path(str(path)))
-
-        if item.get("is_dir"):
-            self.pv_text.configure(state="normal")
-            self.pv_text.delete("1.0", "end")
-            self.pv_text.insert("end", u"这是一个文件夹。")
-            self.pv_text.insert("end", u"\n\n直接包含：%s" % _dir_summary(path),
-                                "tip")
-            self.pv_text.insert("end", u"\n双击可在资源管理器中打开。", "tip")
-            self.pv_text.configure(state="disabled")
-            return
-
-        self.pv_text.configure(state="normal")
-        self.pv_text.delete("1.0", "end")
-        for segment in re.split(r"(\[\[.*?\]\])", item["snippet"] or ""):
-            if segment.startswith("[[") and segment.endswith("]]"):
-                self.pv_text.insert("end", segment[2:-2], "hl")
-            else:
-                self.pv_text.insert("end", segment)
-        self.pv_text.configure(state="disabled")
-
+    # ------------------------------------------------------------ 结果操作
     def open_selected(self):
-        selection = self.tree.selection()
-        if not selection:
+        item = self._selected_item()
+        if not item:
             return
-        item = self.results[int(selection[0])]
         if not open_path(item["path"]):
             self.update_status(u"无法打开：%s" % item["path"])
         elif item.get("is_dir"):
             self.update_status(u"已打开文件夹：%s" % item["path"])
 
     def reveal_selected(self):
-        selection = self.tree.selection()
-        if not selection:
+        item = self._selected_item()
+        if not item:
             return
-        item = self.results[int(selection[0])]
         reveal_path(item["path"])
 
     def copy_path(self):
-        selection = self.tree.selection()
-        if not selection:
+        item = self._selected_item()
+        if not item:
             return
-        item = self.results[int(selection[0])]
         self.root.clipboard_clear()
         self.root.clipboard_append(item["path"])
         self.update_status(u"已复制完整路径")
-
-    def show_context_menu(self, event):
-        row = self.tree.identify_row(event.y)
-        if row:
-            self.tree.selection_set(row)
-            is_dir = False
-            try:
-                is_dir = bool(self.results[int(row)].get("is_dir"))
-            except (IndexError, ValueError):
-                pass
-            self.menu.entryconfigure(0, label=u"打开文件夹" if is_dir else u"打开文件")
-            try:
-                self.menu.tk_popup(event.x_root, event.y_root)
-            finally:
-                self.menu.grab_release()
 
     # ------------------------------------------------------------ 索引
     def choose_folder(self):
@@ -5925,6 +6586,7 @@ class SearchWindow:
         removed = self.store.remove_folder(folder["id"])
         self.refresh_folders()
         self._reset_results()
+        self._enter_empty_state()
         self._show_empty(self.EMPTY_TEXT)
         self.update_status(u"已移除 %d 个条目的索引（含子文件夹）" % removed)
 

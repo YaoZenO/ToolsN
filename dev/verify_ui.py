@@ -30,8 +30,11 @@ def _quiet(window):
 
 # 回归必须用临时索引库：以前直接用真实库，测试会把样本目录写进用户自己的
 # 索引里，还得事后手工清理。
+import atexit
+import shutil
 import tempfile
 _TMP = Path(tempfile.mkdtemp(prefix="wt-verify-"))
+atexit.register(lambda: shutil.rmtree(str(_TMP), ignore_errors=True))
 ftsearch.DATA_DIR = _TMP
 ftsearch.SETTINGS_PATH = _TMP / "settings.json"
 _RealStore = ftsearch.Store
@@ -78,7 +81,8 @@ win.show_page("theme")
 settle()
 check("点导航能切到外观页",
       win.page == "theme" and win.pages["theme"].winfo_ismapped())
-check("外观页有两张预览片", len(win.tiles) == 2, sorted(win.tiles))
+check("外观页有系统深浅色分段开关", hasattr(win, "seg_system"))
+check("外观页有 mini 预览", hasattr(win, "mini_canvas"))
 check("外观页不再重复放窗口明暗开关",
       not hasattr(win, "seg_page_mode"))
 check("切页后检索页退到后面", win.visible_page() == "theme")
@@ -98,17 +102,19 @@ settle()
 
 # ---- 检索 ----
 win.placeholder_active = False
-win.entry.delete(0, "end")
-win.entry.insert(0, u"文档")
+win.hero_entry.delete(0, "end")
+win.hero_entry.insert(0, u"文档")
 win.run_search()
 settle()
 check("检索有结果", len(win.results) > 0, "%d 条" % len(win.results))
-if win.results:
-    win.tree.selection_set("0")
+check("检索后切到结果态", win.search_state == "results", win.search_state)
+if win.visible_results:
+    win._select_result(0)
     settle()
     check("预览跟随选中", win.pv_name.cget("text") != u"预览",
           win.pv_name.cget("text"))
     check("预览有高亮", len(win.pv_text.tag_ranges("hl")) > 0)
+    check("结果行画在画布上", len(win.result_canvas.find_all()) > 0)
 
 # ---- 明暗切换 ----
 win._apply_theme(mode="dark")
@@ -133,7 +139,7 @@ check("换主题当下还没重建完", not win._ready)
 settle()
 check("分帧结束界面就绪", win._ready and len(win.pages) == 3)
 check("深色生效且圆角不变",
-      ftsearch.Theme.MODE == "dark" and ftsearch.Theme.RADIUS_CARD == 18)
+      ftsearch.Theme.MODE == "dark" and ftsearch.Theme.RADIUS_CARD == 16)
 check("换主题后结果仍在", len(win.results) > 0)
 win._apply_theme(mode="light")
 settle()
@@ -178,7 +184,7 @@ root.geometry("1020x660")
 settle()
 check("最小尺寸下侧边栏完整", win.sidebar.winfo_height() > 500,
       win.sidebar.winfo_height())
-check("最小尺寸下检索框存在", win.entry.winfo_height() > 10)
+check("最小尺寸下检索框存在", win.hero_entry.winfo_height() > 10)
 check("最小尺寸下预览卡未塌", win.pv_text.winfo_height() > 20,
       win.pv_text.winfo_height())
 

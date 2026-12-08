@@ -15,7 +15,22 @@ REPO = Path(__file__).resolve().parent.parent
 SVG_DIR = REPO / "file-search" / "assets" / "svg"
 OUT_DIR = REPO / "file-search" / "assets" / "icons"
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
-SIZES = (8, 12, 16, 24, 48, 96)  # 常用尺寸各渲一份，运行时 1:1 取用，避免缩放发虚
+# 白名单：只栅格化界面单色/小图标，排除品牌标（yaokit-*.svg 由 build_app_icons.py 负责）。
+# 每个图标只出实际用到的精确尺寸 + 96px 母图（兜底降采样），避免膨胀出上百张无用 PNG。
+UI_ICONS = {
+    "display":   ("display.svg",            (17, 96)),
+    "dots":      ("dots.svg",               (15, 96)),
+    "folder":    ("folder.svg",             (14, 15, 16, 96)),
+    "info":      ("info-glass-outline.svg", (14, 96)),
+    "lock":      ("lock.svg",               (12, 96)),
+    "moon":      ("moon-duotone.svg",       (14, 96)),
+    "plus":      ("plus.svg",               (16, 96)),
+    "search":    ("search-duotone.svg",     (17, 18, 96)),
+    "settings":  ("settings-duotone.svg",   (16, 17, 96)),
+    "sun":       ("sun-duotone.svg",        (14, 96)),
+    "windows11": ("windows11.svg",          (12, 96)),
+    "x-glass":   ("x-glass.svg",            (12, 96)),
+}
 
 HTML = """<!DOCTYPE html><html><head><meta charset="utf-8">
 <style>
@@ -46,10 +61,12 @@ def render(name, svg_text, size):
 
 def main():
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    for svg in sorted(SVG_DIR.glob("*.svg")):
-        name = svg.stem.replace("-duotone", "").replace("-glass-outline", "")
+    for name, (filename, sizes) in sorted(UI_ICONS.items()):
+        svg = SVG_DIR / filename
+        if not svg.is_file():
+            raise SystemExit("缺少源文件：%s" % svg)
         text = svg.read_text(encoding="utf-8")
-        for size in SIZES:
+        for size in sizes:
             out = render(name, text, size)
             print("%-18s %3dpx %6d B" % (out.name, size,
                                          out.stat().st_size if out.exists() else 0))

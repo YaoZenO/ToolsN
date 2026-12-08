@@ -24,6 +24,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Read version
+        run: echo "APP_VERSION=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_ENV"
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -54,17 +57,9 @@ jobs:
 
       - name: Build .app
         run: |
-          pyinstaller --noconfirm --clean --windowed \
-            --name YaoKit \
-            --hidden-import ipaddress \
-            --hidden-import secrets \
-            --icon build/app.icns \
-            --add-data "file-search/lib:lib" \
-            --add-data "file-search/assets:assets" \
-            --paths file-search \
-            --paths file-search/lib \
+          pyinstaller --noconfirm --clean \
             --distpath dist --workpath build/pyi \
-            file-search/ftsearch.py
+            build/yaokit.spec
 
       - name: Patch base_library.zip with ipaddress
         run: |
@@ -106,16 +101,16 @@ jobs:
           hdiutil create -volname YaoKit \
             -srcfolder dist/YaoKit.app \
             -ov -format UDZO \
-            "YaoKit-0.1.1-macos-${{ matrix.arch }}.dmg"
+            "YaoKit-${APP_VERSION}-macos-${{ matrix.arch }}.dmg"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: macos-${{ matrix.arch }}
-          path: YaoKit-0.1.1-macos-${{ matrix.arch }}.dmg
+          path: YaoKit-${{ env.APP_VERSION }}-macos-${{ matrix.arch }}.dmg
 
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: YaoKit-0.1.1-macos-${{ matrix.arch }}.dmg
+          files: YaoKit-${{ env.APP_VERSION }}-macos-${{ matrix.arch }}.dmg

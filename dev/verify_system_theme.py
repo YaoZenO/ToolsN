@@ -5,7 +5,9 @@
 选中态跟系统一致、点哪张就切到哪张、窗口明暗跟随、设置持久化、索引中拒绝
 切换、平台不支持时不出预览片。真正的系统调用要在目标机上单独验。
 """
+import atexit
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -17,6 +19,7 @@ sys.path.insert(0, str(REPO / "file-search"))
 import ftsearch
 
 TMP = Path(tempfile.mkdtemp(prefix="wt-theme-test-"))
+atexit.register(lambda: shutil.rmtree(str(TMP), ignore_errors=True))
 ftsearch.DATA_DIR = TMP
 ftsearch.SETTINGS_PATH = TMP / "settings.json"
 _RealStore = ftsearch.Store
@@ -76,16 +79,16 @@ root.update()
 win.show_page("theme", focus=False)
 root.update()
 
-check("外观页有两张预览片", sorted(win.tiles) == ["dark", "light"], sorted(win.tiles))
-check("当前系统浅色时浅色片被选中",
-      win.tiles["light"].active and not win.tiles["dark"].active)
+check("外观页有系统深浅色分段开关", hasattr(win, "seg_system"))
+check("当前系统浅色时段选浅色", win.seg_system.value == "light",
+      win.seg_system.value)
 check("窗口明暗开关只在侧边栏", win.seg_mode is not None)
 
 # 点深色片：系统变深，窗口跟着变深
 # 点击本身必须立刻返回：以前这里同步广播 WM_SETTINGCHANGE，要等所有窗口
 # 回消息，最多卡 2 秒
 _t0 = time.perf_counter()
-win.tiles["dark"].command("dark")
+win.pick_system_mode("dark")
 _click_ms = (time.perf_counter() - _t0) * 1000
 check("点外观按钮立刻返回", _click_ms < 80, "%.0f ms" % _click_ms)
 ok = pump(lambda: ftsearch.Theme.MODE == "dark" and win._ready)
@@ -93,18 +96,18 @@ check("系统被写成深色", state["dark"] is True)
 check("窗口明暗跟随系统", ftsearch.Theme.MODE == "dark", ftsearch.Theme.MODE)
 check("设置已持久化", ftsearch._load_settings().get("mode") == "dark",
       ftsearch._load_settings())
-check("深色片变成选中态",
-      win.tiles["dark"].active and not win.tiles["light"].active)
+check("深色段变成选中态", win.seg_system.value == "dark",
+      win.seg_system.value)
 
 # 再点浅色片：回到浅色
-win.tiles["light"].command("light")
+win.pick_system_mode("light")
 pump(lambda: ftsearch.Theme.MODE == "light" and win._ready)
 check("再点回浅色", state["dark"] is False and ftsearch.Theme.MODE == "light")
 
 # 索引中不允许切换
 win.busy = True
 writes_before = state["writes"]
-win.tiles["dark"].command("dark")
+win.pick_system_mode("dark")
 for _ in range(5):
     root.update()
 check("索引中不写系统设置", state["writes"] == writes_before, state["writes"])

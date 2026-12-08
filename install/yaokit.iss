@@ -1,24 +1,46 @@
-﻿; YaoKit 安装包脚本
-; 用 Inno Setup 6 编译：iscc install\yaokit.iss
+﻿; YaoKit 安装包脚本（Win10/11 64 位与 Win7 32 位共用）
+; 用 Inno Setup 6 编译（Inno 7 已不支持 Win7）：
+;   Win10/11：iscc install\yaokit.iss
+;   Win7    ：iscc /DVariant=win7 install\yaokit.iss
+; 版本号默认从仓库根 VERSION 读取，也可用 /DMyAppVersion=x.y.z 覆盖。
+
+#ifndef Variant
+  #define Variant "win10-11"
+#endif
+
+#ifndef MyAppVersion
+  #define private VerHandle FileOpen(AddBackslash(SourcePath) + "..\VERSION")
+  #if VerHandle
+    #define MyAppVersion Trim(FileRead(VerHandle))
+    #expr FileClose(VerHandle)
+  #else
+    #define MyAppVersion "0.1.1"
+  #endif
+#endif
 
 #define MyAppName "YaoKit"
-#define MyAppVersion "0.1.1"
 #define MyAppExeName "YaoKit.exe"
 
 [Setup]
 AppId={{8F2C4A1E-6B3D-4E9A-9C7B-1D5A0F8E2C31}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
+#if Variant == "win7"
+AppVerName={#MyAppName} {#MyAppVersion} (Win7)
+OutputBaseFilename=YaoKit-Win7-{#MyAppVersion}-setup
+WizardStyle=classic
+#else
 AppVerName={#MyAppName} {#MyAppVersion}
+OutputBaseFilename=YaoKit-Win10-11-{#MyAppVersion}-setup
+WizardStyle=modern
+ArchitecturesInstallIn64BitMode=x64compatible
+#endif
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=..\release
-OutputBaseFilename=YaoKit-Win10-11-{#MyAppVersion}-setup
 Compression=lzma2/max
 SolidCompression=yes
-WizardStyle=modern
-ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#MyAppExeName}
 SetupIconFile=..\build\app.ico
 
@@ -30,7 +52,11 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
+#if Variant == "win7"
+Source: "..\dist-win7\YaoKit\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#else
 Source: "..\dist\YaoKit\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
