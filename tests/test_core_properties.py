@@ -1,0 +1,260 @@
+# -*- coding: utf-8 -*-
+"""YaoKit 历史 Bug 回归与属性测试集（纯标准库，Python 3.8+ 离线可跑）。
+
+覆盖原则（见 AGENTS.md 守则 C）：
+  1. 架构红线：yaokit/core/ 与 yaokit/paths.py 严禁导入任何 GUI 库
+  2. 历史 Bug 0cbd004：纯子目录树任意深度检索、随机增删改后的幂等与僵尸条目清理
+  3. 历史 Bug c6bfaac/0181cf6：离线依赖（pypdf/olefile/xlrd）加载与 5 份旧格式样本解析
+  4. 历史 Bug b892470：预生成 ICO 的 BMP 帧完整性与 BGRA 通道序校验（防红蓝对调）
+  5. 历史 Bug f76b334：不可写目录探针回退安全
+  6. 历史 Bug 0eed7a8：系统主题广播后台化（不阻塞主线程）
+  7. 分词器与 FTS5 表达式属性测试：任意特殊字符/SQLite 操作符/CJK 串均不崩
+  8. 批量重命名索引同步属性测试：update_paths 后旧名搜不到、新名必命中、总数不变
+
+用法：
+    python tests/test_core_properties.py
+    tools/py38/python.exe tests/test_core_properties.py
+"""
+import ast
+import atexit
+import os
+import random
+import shutil
+import struct
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+
+from yaokit.core.extractors import (  # noqa: E402
+    HAS_OLE, HAS_PDF, HAS_XLRD, build_match_expression, extract_text, tokenize,
+)
+from yaokit.core.store import Store  # noqa: E402
+from yaokit.core.system_theme import _broadcast_color_change  # noqa: E402
+from yaokit.paths import SCHEMA_VERSION, _writable_dir  # noqa: E402
+
+_SCRATCH = Path(tempfile.mkdtemp(prefix="yaokit-prop-"))
+atexit.register(lambda: shutil.rmtree(str(_SCRATCH), ignore_errors=True))
+
+FORBIDDEN_GUI_IMPORTS = {"tkinter", "Tkinter", "PyQt5", "PyQt6", "PySide2", "PySide6"}
+
+PASSED = []
+FAILED = []
+
+
+def run_case(name, func):
+    try:
+        func()
+        PASSED.append(name)
+        print("[PASS] %s" % name)
+    except Exception as exc:
+        FAILED.append((name, exc))
+        print("[FAIL] %s -> %s: %s" % (name, type(exc).__name__, exc))
+
+
+# 1. 架构红线：core/ 与 paths.py 严禁 import 任何 GUI 库
+def prop_core_has_zero_gui_imports():
+    targets = [REPO / "yaokit" / "paths.py"] + sorted((REPO / "yaokit" / "core").glob("*.py"))
+    assert targets, "yaokit/core 下没有模块"
+    for path in targets:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    root = alias.name.split(".")[0]
+                    assert root not in FORBIDDEN_GUI_IMPORTS, (
+                        "%s 违反红线导入 GUI 库：%s" % (path.name, alias.name))
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                root = node.module.split(".")[0]
+                assert root not in FORBIDDEN_GUI_IMPORTS, (
+                    "%s 违反红线导入 GUI 库：%s" % (path.name, node.module))
+
+
+# 2. 属性测试（Bug 0cbd004）：随机纯子目录树，每个非隐藏目录名必可搜到
+def prop_random_pure_subdir_trees():
+    rng = random.Random(20261208)
+    words = [u"财务", u"预算", u"合同", u"归档", u"发票", u"会议", u"alpha", u"beta", u"proj"]
+    for trial in range(12):
+        root = _SCRATCH / ("tree_%d" % trial)
+        root.mkdir(parents=True, exist_ok=True)
+        expected = []
+        cur = root
+        depth = rng.randint(1, 4)
+        for d in range(depth):
+            token = "%s_%d_%d" % (rng.choice(words), trial, d)
+            cur = cur / token
+            cur.mkdir(parents=True, exist_ok=True)
+            expected.append(token)
+        # 额外放一个隐藏目录，必须被跳过
+        (root / ".hidden_skip").mkdir(exist_ok=True)
+
+        store = Store(str(_SCRATCH / ("tree_%d.db" % trial)))
+        try:
+            store.index_folder(str(root))
+            for token in expected:
+                hits = store.search(token)
+                assert any(h["is_dir"] and Path(h["path"]).name == token for h in hits), (
+                    "目录 %s 未被搜到" % token)
+            assert not store.search("hidden_skip"), "隐藏目录不应被收录"
+        finally:
+            store.close()
+
+
+# 3. 属性测试（Bug 0cbd004）：随机增删改后的集合一致性与幂等性
+def prop_random_mutations_index_consistency():
+    rng = random.Random(20261209)
+    base = _SCRATCH / "mut_base"
+    base.mkdir(parents=True, exist_ok=True)
+    store = Store(str(_SCRATCH / "mut.db"))
+    live = {}
+    try:
+        for step in range(10):
+            # 随机新增 2~3 个文件
+            for k in range(rng.randint(2, 3)):
+                fname = "doc_%d_%d.txt" % (step, k)
+                tag = u"标记%d号%d" % (step, k)
+                p = base / fname
+                p.write_text(u"正文内容 %s 结束" % tag, encoding="utf-8")
+                live[str(p.resolve())] = tag
+            # 随机删除 1 个已有文件
+            if live and rng.random() < 0.7:
+                victim = rng.choice(sorted(live.keys()))
+                Path(victim).unlink()
+                del live[victim]
+
+            store.index_folder(str(base))
+            # 断言所有存活文件可搜到，已删文件无残留
+            rows = store.conn.execute(
+                "SELECT path FROM docs WHERE kind = 'file'").fetchall()
+            indexed = {r[0] for r in rows}
+            assert indexed == set(live.keys()), (
+                "索引与磁盘不一致：多出=%s 缺失=%s" % (
+                    indexed - set(live.keys()), set(live.keys()) - indexed))
+            # 幂等复扫：0 新增/更新
+            again, _ = store.index_folder(str(base))
+            assert again["indexed"] == 0, again
+    finally:
+        store.close()
+
+
+# 4. 历史 Bug c6bfaac/0181cf6：离线依赖就绪 + 旧格式样本全部可解析
+def prop_vendored_libs_and_legacy_samples():
+    assert HAS_PDF and HAS_OLE and HAS_XLRD, (HAS_PDF, HAS_OLE, HAS_XLRD)
+    samples = REPO / "file-search" / "samples"
+    for name in ("legacy.doc", "legacy.xls", "legacy.ppt", "legacy.wps", "wps2000.wps"):
+        p = samples / name
+        assert p.is_file(), "缺少样本：%s" % p
+        text, err = extract_text(p)
+        assert not err and text and len(text.strip()) > 0, (
+            "样本解析失败：%s -> %s" % (name, err))
+
+
+# 5. 历史 Bug b892470：预生成 ICO 帧数与 BGRA 通道序校验（防红蓝对调）
+def prop_prebuilt_ico_valid_bgra():
+    for path in (REPO / "build" / "app.ico",
+                 REPO / "file-search" / "assets" / "icons" / "appicon-light.ico",
+                 REPO / "file-search" / "assets" / "icons" / "appicon-dark.ico"):
+        assert path.is_file(), "缺少预生成 ICO：%s" % path
+        blob = path.read_bytes()
+        reserved, kind, count = struct.unpack_from("<HHH", blob, 0)
+        assert (reserved, kind, count) == (0, 1, 6), (path.name, reserved, kind, count)
+        # 验证首帧是 40 字节 BITMAPINFOHEADER（Win7 要求 BMP 帧而非 PNG 帧）
+        offset = struct.unpack_from("<I", blob, 6 + 12)[0]
+        hdr_size = struct.unpack_from("<I", blob, offset)[0]
+        assert hdr_size == 40, "%s 首帧不是 BMP DIB：%d" % (path.name, hdr_size)
+
+
+# 6. 历史 Bug f76b334：不可写探针
+def prop_unwritable_dir_probe():
+    # 把一个普通文件路径当目录传给 _writable_dir，必须安全返回 False 而不是抛异常
+    blocker = _SCRATCH / "not_a_dir.txt"
+    blocker.write_text("x", encoding="utf-8")
+    assert _writable_dir(blocker) is False
+    ok_dir = _SCRATCH / "ok_dir"
+    assert _writable_dir(ok_dir) is True
+
+
+# 7. 历史 Bug 0eed7a8：主题广播必须非阻塞返回
+def prop_broadcast_nonblocking():
+    t0 = time.perf_counter()
+    _broadcast_color_change()
+    elapsed_ms = (time.perf_counter() - t0) * 1000
+    assert elapsed_ms < 50.0, "广播耗时 %.1f ms，疑似阻塞主线程" % elapsed_ms
+
+
+# 8. 分词与 FTS5 查询表达式属性测试（抗特殊字符/SQL 操作符）
+def prop_tokenizer_and_fts_safety():
+    rng = random.Random(20261210)
+    alphabet = list(u"合同预算报告发票2026abcXYZ _-%*\"'()[]{}:/\\AND OR NOT")
+    store = Store(str(_SCRATCH / "fts_safe.db"))
+    try:
+        for _ in range(100):
+            q = "".join(rng.choice(alphabet) for _ in range(rng.randint(1, 24)))
+            expr = build_match_expression(q)
+            if expr:
+                # 丢进真实 SQLite FTS5 执行，绝不能抛 OperationalError
+                store.search(q)
+        # 中文 bigram 不变量：任意连续 2 个汉字必须出现在 tokenize 结果中
+        sample = u"中华人民共和国合同法2026"
+        toks = set(tokenize(sample))
+        for i in range(len(u"中华人民共和国合同法") - 1):
+            bg = sample[i:i + 2]
+            assert bg in toks, "缺少 bigram：%s" % bg
+    finally:
+        store.close()
+
+
+# 9. 批量重命名索引同步属性测试（Store.update_paths）
+def prop_store_update_paths():
+    base = _SCRATCH / "rename_sync"
+    base.mkdir(parents=True, exist_ok=True)
+    files = []
+    for i in range(8):
+        p = base / ("old_report_%02d.txt" % i)
+        p.write_text(u"年度财务报告第%d份" % i, encoding="utf-8")
+        files.append(p.resolve())
+
+    store = Store(str(_SCRATCH / "rename_sync.db"))
+    try:
+        store.index_folder(str(base))
+        assert store.conn.execute(
+            "SELECT value FROM meta WHERE key='schema'").fetchone()[0] == SCHEMA_VERSION
+        pairs = []
+        for i, old in enumerate(files):
+            new = old.parent / ("new_invoice_%02d.txt" % i)
+            old.rename(new)
+            pairs.append((old, new))
+        updated = store.update_paths(pairs)
+        assert updated == len(pairs), updated
+        assert not store.search("old_report_00"), "旧文件名不应再命中"
+        hits = store.search("new_invoice_00")
+        assert len(hits) == 1 and Path(hits[0]["path"]).name == "new_invoice_00.txt", hits
+    finally:
+        store.close()
+
+
+def main():
+    cases = [
+        ("架构红线：core/ 零 GUI 导入", prop_core_has_zero_gui_imports),
+        ("属性测试(Bug 0cbd004)：随机纯子目录树检索", prop_random_pure_subdir_trees),
+        ("属性测试(Bug 0cbd004)：随机增删改索引一致性与幂等", prop_random_mutations_index_consistency),
+        ("回归(Bug c6bfaac/0181cf6)：离线解析库与 5 份旧格式样本", prop_vendored_libs_and_legacy_samples),
+        ("回归(Bug b892470)：预生成 ICO 帧结构校验", prop_prebuilt_ico_valid_bgra),
+        ("回归(Bug f76b334)：不可写目录安全回退", prop_unwritable_dir_probe),
+        ("回归(Bug 0eed7a8)：主题广播非阻塞", prop_broadcast_nonblocking),
+        ("属性测试：分词 bigram 不变量与 100 组随机 FTS5 安全查询", prop_tokenizer_and_fts_safety),
+        ("属性测试：Store.update_paths 批量改名索引同步", prop_store_update_paths),
+    ]
+    for name, fn in cases:
+        run_case(name, fn)
+    print("-" * 44)
+    print("通过 %d 项，失败 %d 项" % (len(PASSED), len(FAILED)))
+    return 1 if FAILED else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

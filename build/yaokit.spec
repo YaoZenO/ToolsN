@@ -25,7 +25,7 @@ a = Analysis(
     # pathex 里必须有 lib：源文件是用 sys.path 动态插入 lib 再 import 的，
     # PyInstaller 静态看不出这条路径。少了它，pypdf 不会被分析，
     # 它依赖的标准库（secrets / ipaddress）就不会被收进来 —— 打包版里 PDF 会静默失效。
-    pathex=[SRC, LIB],
+    pathex=[ROOT, SRC, LIB],
     binaries=[],
     datas=datas,
     hiddenimports=['secrets', 'ipaddress'],
