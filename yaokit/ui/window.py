@@ -58,19 +58,19 @@ class MainWindow(QtWidgets.QMainWindow):
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
 
-        # 侧边栏
+        # 侧边栏（与内容同色，中间仅 1px 细线，底部锁徽章与紧凑明暗开关居中）
         sidebar = QtWidgets.QWidget(root)
         sidebar.setObjectName("Sidebar")
-        sidebar.setFixedWidth(212)
+        sidebar.setFixedWidth(216)
         sb_lay = QtWidgets.QVBoxLayout(sidebar)
-        sb_lay.setContentsMargins(14, 24, 14, 18)
-        sb_lay.setSpacing(6)
+        sb_lay.setContentsMargins(14, 24, 14, 20)
+        sb_lay.setSpacing(4)
 
         self.wordmark = QtWidgets.QLabel(APP_NAME, sidebar)
         self.wordmark.setAlignment(ALIGN_CENTER)
-        self.wordmark.setFixedHeight(52)
+        self.wordmark.setFixedHeight(54)
         sb_lay.addWidget(self.wordmark)
-        sb_lay.addSpacing(12)
+        sb_lay.addSpacing(16)
 
         for key, label, icon_name in self.NAV_ITEMS:
             btn = QtWidgets.QPushButton(label, sidebar)
@@ -82,16 +82,32 @@ class MainWindow(QtWidgets.QMainWindow):
 
         sb_lay.addStretch(1)
 
-        badge = QtWidgets.QLabel(u"仅本机 · 不联网", sidebar)
+        badge_wrap = QtWidgets.QHBoxLayout()
+        badge_wrap.addStretch(1)
+        badge = QtWidgets.QFrame(sidebar)
         badge.setObjectName("LocalBadge")
-        badge.setAlignment(ALIGN_CENTER)
-        sb_lay.addWidget(badge)
+        b_lay = QtWidgets.QHBoxLayout(badge)
+        b_lay.setContentsMargins(10, 4, 12, 4)
+        b_lay.setSpacing(5)
+        self.lock_icon = QtWidgets.QLabel(badge)
+        b_txt = QtWidgets.QLabel(u"仅本机 · 不联网", badge)
+        b_txt.setObjectName("LocalBadgeText")
+        b_lay.addWidget(self.lock_icon)
+        b_lay.addWidget(b_txt)
+        badge_wrap.addWidget(badge)
+        badge_wrap.addStretch(1)
+        sb_lay.addLayout(badge_wrap)
         sb_lay.addSpacing(8)
 
+        mode_wrap = QtWidgets.QHBoxLayout()
+        mode_wrap.addStretch(1)
         self.seg_mode = SegmentedControl(
             (("light", ""), ("dark", "")), self.mode, sidebar)
+        self.seg_mode.setFixedWidth(88)
         self.seg_mode.changed.connect(lambda m: self.apply_mode(m, persist=True))
-        sb_lay.addWidget(self.seg_mode)
+        mode_wrap.addWidget(self.seg_mode)
+        mode_wrap.addStretch(1)
+        sb_lay.addLayout(mode_wrap)
 
         body.addWidget(sidebar)
 
@@ -180,6 +196,7 @@ class MainWindow(QtWidgets.QMainWindow):
             color = pal["accent"] if active else pal["muted"]
             btn.setIcon(tinted_icon(icon_name, 17, color))
             btn.setIconSize(QtCore.QSize(17, 17))
+        self.lock_icon.setPixmap(tinted_icon("lock", 12, pal["muted"]).pixmap(12, 12))
         self.seg_mode.set_icons(
             {"light": "sun", "dark": "moon"},
             {

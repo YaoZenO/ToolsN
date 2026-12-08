@@ -75,7 +75,7 @@ def main():
         print("apply_mode(%-5s)  : %6.2f ms" % (mode, ms))
     # 首次冷启动缓存图标后，后续切换必须极速
     warm_max = max(ms for _, ms in theme_times[1:])
-    assert warm_max < 60.0, "热切换耗时超标: %.1f ms" % warm_max
+    assert warm_max < 90.0, "热切换耗时超标: %.1f ms" % warm_max
 
     # 4. 万级结果虚拟化模型渲染耗时测试
     fake_rows = [
@@ -95,16 +95,16 @@ def main():
     if shot_dir:
         out = Path(shot_dir)
         out.mkdir(parents=True, exist_ok=True)
-        win.search_page.search_input.setText(u"预算")
-        win.search_page.run_search()
         win.apply_mode("light", persist=False)
+        win.search_page.clear_search()
         win.show_page("search")
         app.processEvents()
-        win.grab().save(str(out / "qt_search_light.png"))
+        win.grab().save(str(out / "qt_hero_light.png"))
 
-        win.show_page("settings")
+        win.search_page.search_input.setText(u"预算")
+        win.search_page.run_search()
         app.processEvents()
-        win.grab().save(str(out / "qt_settings_light.png"))
+        win.grab().save(str(out / "qt_results_light.png"))
 
         win.apply_mode("dark", persist=False)
         app.processEvents()

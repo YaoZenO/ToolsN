@@ -127,9 +127,16 @@ class SettingsPage(QtWidgets.QWidget):
         root.addWidget(about)
 
         plat = "Windows 10 / 11" if IS_WINDOWS else ("macOS" if IS_MACOS else "Linux")
+        foot_row = QtWidgets.QHBoxLayout()
+        foot_row.addStretch(1)
+        self.plat_icon = QtWidgets.QLabel(self)
         foot = QtWidgets.QLabel("%s · %s %s" % (plat, APP_NAME, APP_VERSION), self)
         foot.setObjectName("Faint")
-        root.addWidget(foot)
+        foot_row.addWidget(self.plat_icon)
+        foot_row.addSpacing(5)
+        foot_row.addWidget(foot)
+        foot_row.addStretch(1)
+        root.addLayout(foot_row)
         root.addStretch(1)
         self.refresh()
 
@@ -141,6 +148,12 @@ class SettingsPage(QtWidgets.QWidget):
     def apply_mode(self, mode):
         pal = get_palette(mode)
         self.path_icon.setPixmap(tinted_icon("folder", 14, pal["muted"]).pixmap(14, 14))
+        from yaokit.paths import ICONS_DIR
+        from yaokit.ui.qt import KEEP_ASPECT, SMOOTH_TRANSFORM, QtGui
+        w11 = ICONS_DIR / "windows11_12.png"
+        if IS_WINDOWS and w11.is_file():
+            self.plat_icon.setPixmap(
+                QtGui.QPixmap(str(w11)).scaled(12, 12, KEEP_ASPECT, SMOOTH_TRANSFORM))
 
     def _copy_db_path(self):
         QtWidgets.QApplication.clipboard().setText(str(self.store.db_path))
