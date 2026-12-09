@@ -226,7 +226,7 @@ def build_static_qss():
         background: transparent;
         border: none;
     }
-    QListView, QListWidget {
+    QListView, QListWidget, QTableView {
         background: transparent;
         border: none;
         outline: 0;

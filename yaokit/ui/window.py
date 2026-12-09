@@ -2,6 +2,7 @@
 """YaoKit Qt 主窗口：原生系统标题栏（Win11 DWM 同帧同步）+ 零 QSS 重解析极速换肤（<= 5ms）。"""
 from yaokit.core.store import Store
 from yaokit.pages.appearance import AppearancePage
+from yaokit.pages.rename import RenamePage
 from yaokit.pages.search import SearchPage
 from yaokit.pages.settings import SettingsPage
 from yaokit.paths import APP_NAME, ICONS_DIR, IS_WINDOWS, load_settings, save_setting
@@ -30,6 +31,7 @@ class MainWindow(QtWidgets.QMainWindow):
         ("search", u"文件检索", "search"),
         ("theme", u"系统外观", "display"),
         ("settings", u"设置", "settings"),
+        ("rename", u"批量改名", "folder"),
     )
 
     def __init__(self, store=None):
@@ -130,14 +132,18 @@ class MainWindow(QtWidgets.QMainWindow):
         self.search_page = SearchPage(self.store, self.stack)
         self.appearance_page = AppearancePage(self.stack)
         self.settings_page = SettingsPage(self.store, self.stack)
+        self.rename_page = RenamePage(self.store, self.stack)
 
         self.search_page.busy_changed.connect(self.appearance_page.set_busy)
         self.search_page.index_updated.connect(self.settings_page.refresh)
         self.settings_page.index_cleared.connect(self.search_page.refresh_folders)
+        self.rename_page.index_updated.connect(self.search_page.refresh_folders)
+        self.rename_page.index_updated.connect(self.settings_page.refresh)
 
         for key, widget in (("search", self.search_page),
                             ("theme", self.appearance_page),
-                            ("settings", self.settings_page)):
+                            ("settings", self.settings_page),
+                            ("rename", self.rename_page)):
             idx = self.stack.addWidget(widget)
             self._page_indices[key] = idx
 
@@ -169,6 +175,7 @@ class MainWindow(QtWidgets.QMainWindow):
         bind("Ctrl+1", lambda: self.show_page("search"))
         bind("Ctrl+2", lambda: self.show_page("theme"))
         bind("Ctrl+3", lambda: self.show_page("settings"))
+        bind("Ctrl+4", lambda: self.show_page("rename"))
         bind("Ctrl+F", lambda: (self.show_page("search"), self.search_page.focus_search()))
         bind("F5", self.search_page.reindex_selected)
         bind("Esc", self.search_page.clear_search)
@@ -184,6 +191,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.appearance_page.refresh()
         elif key == "settings":
             self.settings_page.refresh()
+        elif key == "rename":
+            self.rename_page.refresh_batches()
 
     def apply_mode(self, mode, persist=True):
         """零 QSS 重解析极速换肤：DWM 原生标题栏与客户区在同一垂直同步帧（<= 5ms）原子同步变色。"""
@@ -205,6 +214,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.search_page.apply_mode(self.mode)
         self.appearance_page.apply_mode(self.mode)
         self.settings_page.apply_mode(self.mode)
+        self.rename_page.apply_mode(self.mode)
 
         # 紧邻提交 DWM 标题栏属性与客户区同步重绘，零时间差同帧上屏
         self._sync_native_titlebar()
@@ -261,6 +271,14 @@ class MainWindow(QtWidgets.QMainWindow):
             pass
 
     def closeEvent(self, event):
+        if self.rename_page.is_busy():
+            ans = QtWidgets.QMessageBox.question(
+                self, u"正在重命名",
+                u"批量重命名仍在执行中，确定要强制关闭窗口吗？",
+            )
+            if ans != QtWidgets.QMessageBox.Yes:
+                event.ignore()
+                return
         if self._save_timer.isActive():
             self._save_timer.stop()
             save_setting("mode", self.mode)

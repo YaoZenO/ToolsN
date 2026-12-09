@@ -77,7 +77,7 @@ def main():
 
     # 3. 切页耗时测试
     page_times = []
-    for pg in ("settings", "theme", "search", "settings"):
+    for pg in ("settings", "theme", "rename", "search", "settings"):
         t0 = time.perf_counter()
         win.show_page(pg)
         app.processEvents()
@@ -112,6 +112,51 @@ def main():
     t_10k = (time.perf_counter() - t0) * 1000
     print("10,000 rows render : %6.2f ms" % t_10k)
     assert t_10k < 50.0, "万级列表渲染超标: %.1f ms" % t_10k
+
+    # 6. 批量重命名页万级虚拟化表格渲染与筛选回归（< 15 ms，零截断）
+    win.show_page("rename")
+    app.processEvents()
+    statuses = ("ok", "ok", "ok", "conflict", "invalid", "unchanged")
+    fake_rename = [
+        {
+            "src": "D:\\scans\\IMG_%05d.jpg" % i,
+            "dst": "D:\\scans\\20261209_%05d.jpg" % i,
+            "src_name": "IMG_%05d.jpg" % i,
+            "dst_name": "20261209_%05d.jpg" % i,
+            "status": statuses[i % 6],
+            "code": "C-02" if statuses[i % 6] == "conflict" else ("V-07" if statuses[i % 6] == "invalid" else ""),
+            "note": u"目标已存在" if statuses[i % 6] == "conflict" else (u"保留名" if statuses[i % 6] == "invalid" else ""),
+        }
+        for i in range(10000)
+    ]
+    win.rename_page.preview_stack.setCurrentIndex(1)
+    app.processEvents()
+    t0 = time.perf_counter()
+    win.rename_page.model.set_items(fake_rename)
+    app.processEvents()
+    t_rename_10k = (time.perf_counter() - t0) * 1000
+    print("Rename 10k render  : %6.2f ms" % t_rename_10k)
+    assert win.rename_page.model.rowCount() == 10000, "万级预览表不得截断"
+    assert t_rename_10k < 15.0, "批量改名万级预览渲染超标: %.2f ms (要求 < 15ms)" % t_rename_10k
+
+    win.rename_page.chk_only_issues.setChecked(True, emit=True)
+    app.processEvents()
+    issue_cnt = sum(1 for x in fake_rename if x["status"] in ("conflict", "invalid"))
+    assert win.rename_page.model.rowCount() == issue_cnt, "只看问题项筛选数量不符"
+    win.rename_page.chk_only_issues.setChecked(False, emit=True)
+
+    # 批量改名页热切换深浅色（零 QSS 重解析 < 25 ms）
+    rename_mode_times = []
+    for mode in ("dark", "light", "dark", "light"):
+        t0 = time.perf_counter()
+        win.apply_mode(mode, persist=False)
+        app.processEvents()
+        ms = (time.perf_counter() - t0) * 1000
+        rename_mode_times.append((mode, ms))
+        print("rename mode(%-5s) : %6.2f ms" % (mode, ms))
+    rename_warm_max = max(ms for _, ms in rename_mode_times[1:])
+    assert rename_warm_max < 25.0, "批量改名页换肤超标: %.2f ms (要求 < 25ms)" % rename_warm_max
+    assert app.styleSheet() == qss_before, "批量改名页换肤禁止重写全局 QSS"
 
     win.close()
     print("ALL QT UI & ARCHITECTURE CHECKS PASSED!")
