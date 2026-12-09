@@ -1,21 +1,29 @@
 # -*- coding: utf-8 -*-
-"""YaoKit Qt 主窗口：无边框自绘标题栏 + 侧边栏导航 + QStackedWidget 瞬切页面。"""
+"""YaoKit Qt 主窗口：原生系统标题栏（Win11 DWM 同色沉浸）+ 侧边栏导航 + QStackedWidget 瞬切页面。"""
 from yaokit.core.store import Store
 from yaokit.pages.appearance import AppearancePage
 from yaokit.pages.search import SearchPage
 from yaokit.pages.settings import SettingsPage
-from yaokit.paths import APP_NAME, ICONS_DIR, load_settings, save_setting
-from yaokit.ui.qt import (
-    ALIGN_CENTER, CURSOR_HAND, WIN_FRAMELESS, WIN_MAX_BTN, WIN_MIN_BTN,
-    WIN_WINDOW, QtCore, QtGui, QtWidgets,
-)
+from yaokit.paths import APP_NAME, ICONS_DIR, IS_WINDOWS, load_settings, save_setting
+from yaokit.ui.qt import ALIGN_CENTER, QtCore, QtGui, QtWidgets
 from yaokit.ui.theme import build_qss, get_palette
-from yaokit.ui.titlebar import TitleBar
-from yaokit.ui.widgets import SegmentedControl, tinted_icon, wordmark_pixmap
+from yaokit.ui.widgets import (
+    NavButton, SegmentedControl, tinted_pixmap, wordmark_pixmap,
+)
+
+
+def _colorref(hex_color):
+    text = (hex_color or "").lstrip("#")
+    if len(text) != 6:
+        return None
+    r = int(text[0:2], 16)
+    g = int(text[2:4], 16)
+    b = int(text[4:6], 16)
+    return (b << 16) | (g << 8) | r
 
 
 class MainWindow(QtWidgets.QMainWindow):
-    """YaoKit 主窗口外壳。"""
+    """YaoKit 主窗口外壳（100% 保留系统原生标题栏、圆角、阴影与最大化最小化关闭控件）。"""
 
     NAV_ITEMS = (
         ("search", u"文件检索", "search"),
@@ -31,13 +39,13 @@ class MainWindow(QtWidgets.QMainWindow):
             self.mode = "light"
 
         self.setWindowTitle(APP_NAME)
-        self.setWindowFlags(WIN_WINDOW | WIN_FRAMELESS | WIN_MIN_BTN | WIN_MAX_BTN)
         self.resize(1180, 720)
-        self.setMinimumSize(960, 620)
-        self._apply_win11_rounded_corners()
+        self.setMinimumSize(1020, 660)
 
         self._nav_buttons = {}
         self._page_indices = {}
+        self._win32_icons = {}
+        self._qt_icons = {}
         self._build_ui()
         self._bind_shortcuts()
         self.apply_mode(self.mode, persist=False)
@@ -48,71 +56,65 @@ class MainWindow(QtWidgets.QMainWindow):
         root.setObjectName("RootFrame")
         self.setCentralWidget(root)
 
-        outer = QtWidgets.QVBoxLayout(root)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-
-        self.titlebar = TitleBar(self)
-        outer.addWidget(self.titlebar)
-
-        body = QtWidgets.QHBoxLayout()
+        body = QtWidgets.QHBoxLayout(root)
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
 
-        # 侧边栏（与内容同色，中间仅 1px 细线，底部锁徽章与紧凑明暗开关居中）
+        # 侧栏（216px 宽，与内容同底色，右侧 1px hairline 分区）
         sidebar = QtWidgets.QWidget(root)
         sidebar.setObjectName("Sidebar")
         sidebar.setFixedWidth(216)
         sb_lay = QtWidgets.QVBoxLayout(sidebar)
-        sb_lay.setContentsMargins(14, 24, 14, 20)
-        sb_lay.setSpacing(4)
+        sb_lay.setContentsMargins(12, 36, 12, 18)
+        sb_lay.setSpacing(0)
 
         self.wordmark = QtWidgets.QLabel(APP_NAME, sidebar)
         self.wordmark.setAlignment(ALIGN_CENTER)
-        self.wordmark.setFixedHeight(54)
-        sb_lay.addWidget(self.wordmark)
-        sb_lay.addSpacing(16)
+        sb_lay.addWidget(self.wordmark, 0, ALIGN_CENTER)
+        sb_lay.addSpacing(26)
 
+        nav_lay = QtWidgets.QVBoxLayout()
+        nav_lay.setContentsMargins(0, 0, 0, 0)
+        nav_lay.setSpacing(2)
         for key, label, icon_name in self.NAV_ITEMS:
-            btn = QtWidgets.QPushButton(label, sidebar)
-            btn.setObjectName("NavBtn")
-            btn.setCursor(CURSOR_HAND)
+            btn = NavButton(label, icon_name, sidebar)
             btn.clicked.connect(lambda checked=False, k=key: self.show_page(k))
-            sb_lay.addWidget(btn)
-            self._nav_buttons[key] = (btn, icon_name)
+            nav_lay.addWidget(btn)
+            self._nav_buttons[key] = btn
+        sb_lay.addLayout(nav_lay)
 
         sb_lay.addStretch(1)
 
-        badge_wrap = QtWidgets.QHBoxLayout()
-        badge_wrap.addStretch(1)
+        # 底部：居中「仅本机 · 不联网」胶囊 + 居中 72×32 明暗开关
         badge = QtWidgets.QFrame(sidebar)
         badge.setObjectName("LocalBadge")
+        badge.setFixedHeight(26)
         b_lay = QtWidgets.QHBoxLayout(badge)
-        b_lay.setContentsMargins(10, 4, 12, 4)
-        b_lay.setSpacing(5)
+        b_lay.setContentsMargins(10, 0, 10, 0)
+        b_lay.setSpacing(6)
         self.lock_icon = QtWidgets.QLabel(badge)
+        self.lock_icon.setFixedSize(12, 12)
         b_txt = QtWidgets.QLabel(u"仅本机 · 不联网", badge)
         b_txt.setObjectName("LocalBadgeText")
         b_lay.addWidget(self.lock_icon)
         b_lay.addWidget(b_txt)
-        badge_wrap.addWidget(badge)
-        badge_wrap.addStretch(1)
-        sb_lay.addLayout(badge_wrap)
+        sb_lay.addWidget(badge, 0, ALIGN_CENTER)
         sb_lay.addSpacing(8)
 
-        mode_wrap = QtWidgets.QHBoxLayout()
-        mode_wrap.addStretch(1)
         self.seg_mode = SegmentedControl(
-            (("light", ""), ("dark", "")), self.mode, sidebar)
-        self.seg_mode.setFixedWidth(88)
+            (("light", ""), ("dark", "")),
+            initial=self.mode,
+            height=32,
+            icons={"light": "sun", "dark": "moon"},
+            border=True,
+            parent=sidebar,
+        )
         self.seg_mode.changed.connect(lambda m: self.apply_mode(m, persist=True))
-        mode_wrap.addWidget(self.seg_mode)
-        mode_wrap.addStretch(1)
-        sb_lay.addLayout(mode_wrap)
+        sb_lay.addWidget(self.seg_mode, 0, ALIGN_CENTER)
 
         body.addWidget(sidebar)
 
-        # 页面栈（QStackedWidget 切页 < 5ms，零闪烁）
+        # 页面栈（统一留白 26px 32px 24px 由各页或统一容器承担）
         self.stack = QtWidgets.QStackedWidget(root)
         self.search_page = SearchPage(self.store, self.stack)
         self.appearance_page = AppearancePage(self.stack)
@@ -121,8 +123,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self.search_page.busy_changed.connect(self.appearance_page.set_busy)
         self.search_page.index_updated.connect(self.settings_page.refresh)
         self.settings_page.index_cleared.connect(self.search_page.refresh_folders)
-        self.appearance_page.window_mode_requested.connect(
-            lambda m: self.apply_mode(m, persist=True))
 
         for key, widget in (("search", self.search_page),
                             ("theme", self.appearance_page),
@@ -131,7 +131,6 @@ class MainWindow(QtWidgets.QMainWindow):
             self._page_indices[key] = idx
 
         body.addWidget(self.stack, 1)
-        outer.addLayout(body, 1)
 
     def _bind_shortcuts(self):
         def bind(seq, fn):
@@ -142,6 +141,7 @@ class MainWindow(QtWidgets.QMainWindow):
         bind("Ctrl+2", lambda: self.show_page("theme"))
         bind("Ctrl+3", lambda: self.show_page("settings"))
         bind("Ctrl+F", lambda: (self.show_page("search"), self.search_page.focus_search()))
+        bind("F5", self.search_page.reindex_selected)
         bind("Esc", self.search_page.clear_search)
 
     def show_page(self, key):
@@ -149,67 +149,60 @@ class MainWindow(QtWidgets.QMainWindow):
         if idx is None:
             return
         self.stack.setCurrentIndex(idx)
-        for k, (btn, icon_name) in self._nav_buttons.items():
-            active = (k == key)
-            btn.setProperty("active", "true" if active else "false")
-            btn.style().unpolish(btn)
-            btn.style().polish(btn)
-        self._refresh_icons()
+        for k, btn in self._nav_buttons.items():
+            btn.set_active(k == key)
         if key == "theme":
             self.appearance_page.refresh()
         elif key == "settings":
             self.settings_page.refresh()
 
     def apply_mode(self, mode, persist=True):
-        """原地 QSS 换肤：不销毁任何控件，标题栏与内容区 100% 同帧变色。"""
+        """原地 QSS 换肤 + 原生 DWM 标题栏同步染色，零销毁控件、零闪烁。"""
         self.mode = "dark" if mode == "dark" else "light"
         if persist:
             save_setting("mode", self.mode)
-        app = QtWidgets.QApplication.instance()
-        if app is not None:
-            app.setStyleSheet(build_qss(self.mode))
-        self.seg_mode.set_value(self.mode, emit=False)
-        self.titlebar.apply_mode(self.mode)
-        win_icons = getattr(self, "_win_icons", None)
-        if win_icons is None:
-            win_icons = self._win_icons = {}
-        wicon = win_icons.get(self.mode)
-        if wicon is None:
-            ico = ICONS_DIR / ("appicon-%s_64.png" % self.mode)
-            if ico.is_file():
-                wicon = QtGui.QIcon(str(ico))
-                win_icons[self.mode] = wicon
-        if wicon is not None:
-            self.setWindowIcon(wicon)
-        pm = wordmark_pixmap(self.mode, 152)
-        if pm is not None:
-            self.wordmark.setPixmap(pm)
-        self._refresh_icons()
-        self.search_page.apply_mode(self.mode)
-        self.appearance_page.apply_mode(self.mode)
-        self.settings_page.apply_mode(self.mode)
 
-    def _refresh_icons(self):
-        pal = get_palette(self.mode)
-        cur = self.stack.currentIndex()
-        for k, (btn, icon_name) in self._nav_buttons.items():
-            active = (self._page_indices.get(k) == cur)
-            color = pal["accent"] if active else pal["muted"]
-            btn.setIcon(tinted_icon(icon_name, 17, color))
-            btn.setIconSize(QtCore.QSize(17, 17))
-        self.lock_icon.setPixmap(tinted_icon("lock", 12, pal["muted"]).pixmap(12, 12))
-        self.seg_mode.set_icons(
-            {"light": "sun", "dark": "moon"},
-            {
-                "light": pal["accent"] if self.mode == "light" else pal["muted"],
-                "dark": pal["text"] if self.mode == "dark" else pal["muted"],
-            },
-            size=14,
-        )
+        self.setUpdatesEnabled(False)
+        try:
+            self._sync_native_titlebar()
+            app = QtWidgets.QApplication.instance()
+            if app is not None:
+                app.setStyleSheet(build_qss(self.mode))
+            self.seg_mode.apply_mode(self.mode)
+            self.seg_mode.set_value(self.mode, emit=False, animate=False)
+            for btn in self._nav_buttons.values():
+                btn.apply_mode(self.mode)
+            pal = get_palette(self.mode)
+            self.lock_icon.setPixmap(tinted_pixmap("lock", 12, pal["muted"]))
+            pm = wordmark_pixmap(self.mode, 168)
+            if pm is not None:
+                self.wordmark.setPixmap(pm)
+            self.search_page.apply_mode(self.mode)
+            self.appearance_page.apply_mode(self.mode)
+            self.settings_page.apply_mode(self.mode)
+        finally:
+            self.setUpdatesEnabled(True)
+        self.update()
 
-    def _apply_win11_rounded_corners(self):
-        """Win11 无边框窗口启用系统原生圆角与投影（DWMWA_WINDOW_CORNER_PREFERENCE=33）。"""
-        from yaokit.paths import IS_WINDOWS
+    def showEvent(self, event):
+        super(MainWindow, self).showEvent(event)
+        self._sync_native_titlebar()
+        QtCore.QTimer.singleShot(60, self._sync_native_titlebar)
+
+    def _sync_native_titlebar(self):
+        """同步原生标题栏图标（.ico）及 Win10/11 DWM 沉浸标题栏颜色。"""
+        variant = "dark" if self.mode == "dark" else "light"
+        qicon = self._qt_icons.get(variant)
+        ico_path = ICONS_DIR / ("appicon-%s.ico" % variant)
+        png_path = ICONS_DIR / ("appicon-%s_64.png" % variant)
+        if qicon is None:
+            src = ico_path if ico_path.is_file() else png_path
+            if src.is_file():
+                qicon = QtGui.QIcon(str(src))
+                self._qt_icons[variant] = qicon
+        if qicon is not None:
+            self.setWindowIcon(qicon)
+
         if not IS_WINDOWS:
             return
         try:
@@ -217,11 +210,38 @@ class MainWindow(QtWidgets.QMainWindow):
             hwnd = int(self.winId())
             if not hwnd:
                 return
+            pal = get_palette(self.mode)
+            dark_flag = ctypes.c_int(1 if self.mode == "dark" else 0)
             dwmapi = ctypes.windll.dwmapi
-            # 33 = DWMWA_WINDOW_CORNER_PREFERENCE, 2 = DWMWCP_ROUND
-            pref = ctypes.c_int(2)
-            dwmapi.DwmSetWindowAttribute(
-                ctypes.c_void_p(hwnd), 33, ctypes.byref(pref), ctypes.sizeof(pref))
+            dwmapi.DwmSetWindowAttribute.argtypes = [
+                ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint,
+            ]
+            h_ptr = ctypes.c_void_p(hwnd)
+            for attr in (20, 19):
+                if dwmapi.DwmSetWindowAttribute(
+                        h_ptr, attr, ctypes.byref(dark_flag), ctypes.sizeof(dark_flag)) == 0:
+                    break
+            cap = _colorref(pal["bg"])
+            txt = _colorref(pal["text"])
+            if cap is not None:
+                c_val = ctypes.c_int(cap)
+                dwmapi.DwmSetWindowAttribute(h_ptr, 35, ctypes.byref(c_val), ctypes.sizeof(c_val))
+                dwmapi.DwmSetWindowAttribute(h_ptr, 34, ctypes.byref(c_val), ctypes.sizeof(c_val))
+            if txt is not None:
+                t_val = ctypes.c_int(txt)
+                dwmapi.DwmSetWindowAttribute(h_ptr, 36, ctypes.byref(t_val), ctypes.sizeof(t_val))
+
+            if ico_path.is_file():
+                user32 = ctypes.windll.user32
+                user32.LoadImageW.restype = ctypes.c_void_p
+                hicon = self._win32_icons.get(variant)
+                if not hicon:
+                    hicon = user32.LoadImageW(None, str(ico_path), 1, 0, 0, 0x0010 | 0x0040)
+                    if hicon:
+                        self._win32_icons[variant] = hicon
+                if hicon:
+                    user32.SendMessageW(h_ptr, 0x0080, 1, ctypes.c_void_p(hicon))
+                    user32.SendMessageW(h_ptr, 0x0080, 0, ctypes.c_void_p(hicon))
         except Exception:
             pass
 

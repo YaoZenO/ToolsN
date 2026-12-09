@@ -55,7 +55,10 @@ def _writable_dir(path):
 
 
 def _default_data_dir():
-    """索引库位置：绿色版 data/ → 用户数据目录 → 系统临时目录。"""
+    """索引库位置：环境变量 YAOKIT_DATA_DIR → 绿色版 data/ → 用户数据目录 → 系统临时目录。"""
+    env_override = os.environ.get("YAOKIT_DATA_DIR")
+    if env_override and _writable_dir(env_override):
+        return Path(env_override)
     try:
         exe_dir = Path(sys.executable).resolve().parent
     except Exception:
@@ -126,11 +129,27 @@ SETTINGS_PATH = DATA_DIR / "settings.json"
 ICONS_DIR = _icons_dir()
 
 
+def human_size(size_bytes):
+    """小体积按整数 KB 显示（如 6 KB），MB 保留一位小数（如 113.7 MB）。"""
+    try:
+        val = float(size_bytes)
+    except (TypeError, ValueError):
+        val = 0.0
+    if val < 1024:
+        return "%d B" % int(val)
+    if val < 1024 * 1024:
+        return "%.0f KB" % (val / 1024.0)
+    if val < 1024 * 1024 * 1024:
+        return "%.1f MB" % (val / 1048576.0)
+    return "%.2f GB" % (val / 1073741824.0)
+
+
 def load_settings(path=None):
     target = Path(path) if path is not None else SETTINGS_PATH
     try:
         if target.is_file():
-            return json.loads(target.read_text(encoding="utf-8"))
+            data = json.loads(target.read_text(encoding="utf-8-sig"))
+            return data if isinstance(data, dict) else {}
     except Exception:
         pass
     return {}

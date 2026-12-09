@@ -2,11 +2,6 @@
 """PySide6 / PyQt5 统一兼容层（见 ADR-003 与隐含前提 #2）。
 
 优先加载 PySide6（Win10/11、macOS），不可用时自动回退 PyQt5（Win7 32 位、银河麒麟）。
-屏蔽 4 类已知差异：
-  1. QAction 所在模块（Qt6 在 QtGui，Qt5 在 QtWidgets）
-  2. Signal / Slot 命名（PySide6 用 Signal，PyQt5 用 pyqtSignal）
-  3. 作用域枚举（Qt.AlignmentFlag / WindowType / CursorShape / TransformationMode 等）
-  4. High DPI 属性与 exec() / exec_()
 """
 try:
     from PySide6 import QtCore, QtGui, QtWidgets
@@ -35,6 +30,7 @@ ALIGN_RIGHT = _enum(Qt, "AlignmentFlag", "AlignRight")
 ALIGN_CENTER = _enum(Qt, "AlignmentFlag", "AlignCenter")
 ALIGN_VCENTER = _enum(Qt, "AlignmentFlag", "AlignVCenter")
 ALIGN_HCENTER = _enum(Qt, "AlignmentFlag", "AlignHCenter")
+ALIGN_TOP = _enum(Qt, "AlignmentFlag", "AlignTop")
 
 WIN_FRAMELESS = _enum(Qt, "WindowType", "FramelessWindowHint")
 WIN_WINDOW = _enum(Qt, "WindowType", "Window")
@@ -42,6 +38,7 @@ WIN_MIN_BTN = _enum(Qt, "WindowType", "WindowMinimizeButtonHint")
 WIN_MAX_BTN = _enum(Qt, "WindowType", "WindowMaximizeButtonHint")
 
 CURSOR_HAND = _enum(Qt, "CursorShape", "PointingHandCursor")
+CURSOR_HELP = _enum(Qt, "CursorShape", "WhatsThisCursor")
 SMOOTH_TRANSFORM = _enum(Qt, "TransformationMode", "SmoothTransformation")
 KEEP_ASPECT = _enum(Qt, "AspectRatioMode", "KeepAspectRatio")
 LEFT_BUTTON = _enum(Qt, "MouseButton", "LeftButton")
@@ -49,8 +46,9 @@ KEY_RETURN = _enum(Qt, "Key", "Key_Return")
 KEY_ENTER = _enum(Qt, "Key", "Key_Enter")
 KEY_ESCAPE = _enum(Qt, "Key", "Key_Escape")
 
-# 绘图与列表枚举
+# 绘图、字体与列表枚举
 COMP_SOURCE_IN = _enum(QtGui.QPainter, "CompositionMode", "CompositionMode_SourceIn")
+ANTIALIAS_FONT = _enum(QtGui.QFont, "StyleStrategy", "PreferAntialias")
 FRAME_NO_FRAME = _enum(QtWidgets.QFrame, "Shape", "NoFrame")
 SELECT_ROWS = _enum(QtWidgets.QAbstractItemView, "SelectionBehavior", "SelectRows")
 SINGLE_SELECTION = _enum(QtWidgets.QAbstractItemView, "SelectionMode", "SingleSelection")
@@ -65,6 +63,16 @@ FOREGROUND_ROLE = _enum(Qt, "ItemDataRole", "ForegroundRole")
 HORIZONTAL = _enum(Qt, "Orientation", "Horizontal")
 CUSTOM_CTX_MENU = _enum(Qt, "ContextMenuPolicy", "CustomContextMenu")
 ELIDE_MIDDLE = _enum(Qt, "TextElideMode", "ElideMiddle")
+ELIDE_RIGHT = _enum(Qt, "TextElideMode", "ElideRight")
+SCROLL_OFF = _enum(Qt, "ScrollBarPolicy", "ScrollBarAlwaysOff")
+
+
+def font_families():
+    """跨 Qt5 / Qt6 获取当前系统已安装字体族集合。"""
+    try:
+        return set(QtGui.QFontDatabase.families())
+    except TypeError:
+        return set(QtGui.QFontDatabase().families())
 
 
 def enable_high_dpi():

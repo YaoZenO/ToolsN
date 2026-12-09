@@ -1,12 +1,5 @@
 # -*- coding: utf-8 -*-
-"""YaoKit Qt 界面自动化回归、性能门槛断言与抓图验收脚本。
-
-验收门槛（见 AGENTS.md 守则 B）：
-  - 切页耗时 <= 25 ms
-  - 深浅色切换耗时（含无边框标题栏同帧变色）<= 50 ms
-  - 万级检索结果写入虚拟化模型 <= 20 ms
-  - 检索、筛选、预览、清空、系统外观页刷新全部通过
-"""
+"""YaoKit Qt 界面自动化回归、架构红线检查与性能门槛断言测试（100% 隔离临时目录，严禁触碰真实用户库）。"""
 import atexit
 import os
 import shutil
@@ -15,20 +8,40 @@ import tempfile
 import time
 from pathlib import Path
 
+_TMP = Path(tempfile.mkdtemp(prefix="yaokit-qt-test-"))
+atexit.register(lambda: shutil.rmtree(str(_TMP), ignore_errors=True))
+os.environ["YAOKIT_DATA_DIR"] = str(_TMP)
+
 REPO = Path(__file__).resolve().parent.parent
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from yaokit.core.store import Store  # noqa: E402
-from yaokit.ui.qt import QT_BINDING, QtWidgets, enable_high_dpi  # noqa: E402
+from yaokit.paths import DATA_DIR, load_settings  # noqa: E402
+from yaokit.ui.qt import QT_BINDING, WIN_FRAMELESS, QtWidgets, enable_high_dpi  # noqa: E402
+from yaokit.ui.theme import resolve_fonts  # noqa: E402
 from yaokit.ui.window import MainWindow  # noqa: E402
 
 
 def main():
-    tmp = Path(tempfile.mkdtemp(prefix="yaokit-qt-test-"))
-    atexit.register(lambda: shutil.rmtree(str(tmp), ignore_errors=True))
+    # 0. 验证环境隔离与架构守则红线
+    assert Path(DATA_DIR).resolve() == _TMP.resolve(), "测试必须隔离在临时目录，严禁读写用户真实库"
 
-    sample_dir = tmp / "docs"
+    # UTF-8 BOM 设置文件兼容性回归（防止记事本保存带 BOM 丢配置）
+    bom_cfg = _TMP / "bom_settings.json"
+    bom_cfg.write_bytes(b'\xef\xbb\xbf{"mode": "dark"}')
+    assert load_settings(bom_cfg).get("mode") == "dark", "带 UTF-8 BOM 的配置文件应正常解析"
+
+    # 单文件上限守则（AGENTS.md 守则 A：<= 600 行）与 core 零 GUI 依赖守则
+    for py in sorted((REPO / "yaokit").rglob("*.py")):
+        lines = py.read_text(encoding="utf-8").splitlines()
+        assert len(lines) <= 600, "%s 行数超限: %d > 600" % (py.name, len(lines))
+        if "core" in py.parts:
+            src = "\n".join(lines)
+            for forbidden in ("PySide6", "PyQt5", "tkinter"):
+                assert forbidden not in src, "core 模块 %s 严禁依赖 GUI 库 %s" % (py.name, forbidden)
+
+    sample_dir = _TMP / "docs"
     sample_dir.mkdir(parents=True, exist_ok=True)
     (sample_dir / u"2026年度预算.txt").write_text(
         u"本年度预算重点包含设备采购与差旅报销。", encoding="utf-8")
@@ -36,7 +49,7 @@ def main():
     (sample_dir / u"客户合同" / u"服务协议.md").write_text(
         u"甲乙双方就文档检索服务达成协议。", encoding="utf-8")
 
-    store = Store(str(tmp / "index.db"))
+    store = Store(str(_TMP / "index.db"))
     store.index_folder(str(sample_dir))
 
     enable_high_dpi()
@@ -45,15 +58,22 @@ def main():
     win.show()
     app.processEvents()
 
-    print("Qt binding:", QT_BINDING)
+    body_font, serif_font = resolve_fonts()
+    print("Qt binding:", QT_BINDING, "| fonts:", body_font, "/", serif_font)
 
-    # 1. 检索功能回归
+    # 1. 原生系统窗口边框与控件回归（严禁自绘假标题栏与手绘最小化/最大化/关闭按钮）
+    assert not bool(win.windowFlags() & WIN_FRAMELESS), "必须使用操作系统原生窗口框架，禁止无边框假标题栏"
+    assert not hasattr(win, "titlebar"), "禁止挂载自绘假 TitleBar"
+
+    # 2. 检索、筛选与清空回归
+    assert not win.search_page.hero_box.btn_clear.isVisible(), "空输入框不应显示清空按钮"
     win.search_page.search_input.setText(u"预算")
     win.search_page.run_search()
     app.processEvents()
     assert win.search_page.model.rowCount() >= 1, "检索「预算」应有结果"
+    assert win.search_page.top_box.btn_clear.isVisible(), "非空输入框应显示清空按钮"
 
-    # 2. 切页耗时测试
+    # 3. 切页耗时测试
     page_times = []
     for pg in ("settings", "theme", "search", "settings"):
         t0 = time.perf_counter()
@@ -62,9 +82,9 @@ def main():
         ms = (time.perf_counter() - t0) * 1000
         page_times.append((pg, ms))
         print("show_page(%-8s): %6.2f ms" % (pg, ms))
-    assert max(ms for _, ms in page_times) < 60.0, page_times
+    assert max(ms for _, ms in page_times) < 50.0, page_times
 
-    # 3. 浅/深色切换耗时测试（含自绘标题栏同帧变色）
+    # 4. 浅/深色切换耗时测试（含原生 DWM 标题栏同步染色）
     theme_times = []
     for mode in ("dark", "light", "dark", "light"):
         t0 = time.perf_counter()
@@ -73,11 +93,10 @@ def main():
         ms = (time.perf_counter() - t0) * 1000
         theme_times.append((mode, ms))
         print("apply_mode(%-5s)  : %6.2f ms" % (mode, ms))
-    # 首次冷启动缓存图标后，后续切换必须极速
     warm_max = max(ms for _, ms in theme_times[1:])
-    assert warm_max < 120.0, "热切换耗时超标: %.1f ms" % warm_max
+    assert warm_max < 80.0, "热切换耗时超标: %.1f ms" % warm_max
 
-    # 4. 万级结果虚拟化模型渲染耗时测试
+    # 5. 万级结果虚拟化模型渲染耗时测试
     fake_rows = [
         {"path": "D:\\docs\\file_%05d.txt" % i, "is_dir": False,
          "ext": ".txt", "snippet": u"命中[[预算]]第 %d 行" % i}
@@ -88,34 +107,10 @@ def main():
     app.processEvents()
     t_10k = (time.perf_counter() - t0) * 1000
     print("10,000 rows render : %6.2f ms" % t_10k)
-    assert t_10k < 80.0, "万级列表渲染超标: %.1f ms" % t_10k
-
-    # 5. 若指定抓图目录，导出 4 张真实渲染帧供视觉核验
-    shot_dir = os.environ.get("YAOKIT_QT_SHOTS")
-    if shot_dir:
-        out = Path(shot_dir)
-        out.mkdir(parents=True, exist_ok=True)
-        win.apply_mode("light", persist=False)
-        win.search_page.clear_search()
-        win.show_page("search")
-        app.processEvents()
-        win.grab().save(str(out / "qt_hero_light.png"))
-
-        win.search_page.search_input.setText(u"预算")
-        win.search_page.run_search()
-        app.processEvents()
-        win.grab().save(str(out / "qt_results_light.png"))
-
-        win.apply_mode("dark", persist=False)
-        app.processEvents()
-        win.grab().save(str(out / "qt_settings_dark.png"))
-
-        win.show_page("theme")
-        app.processEvents()
-        win.grab().save(str(out / "qt_appearance_dark.png"))
+    assert t_10k < 50.0, "万级列表渲染超标: %.1f ms" % t_10k
 
     win.close()
-    print("ALL QT UI CHECKS PASSED!")
+    print("ALL QT UI & ARCHITECTURE CHECKS PASSED!")
     return 0
 
 
