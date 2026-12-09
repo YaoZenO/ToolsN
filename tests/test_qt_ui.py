@@ -61,9 +61,11 @@ def main():
     body_font, serif_font = resolve_fonts()
     print("Qt binding:", QT_BINDING, "| fonts:", body_font, "/", serif_font)
 
-    # 1. 原生系统窗口边框与控件回归（严禁自绘假标题栏与手绘最小化/最大化/关闭按钮）
+    # 1. 原生系统窗口边框与衬线大标题字号回归（禁止假标题栏，禁止全局 QSS 覆盖 setFont 字号）
     assert not bool(win.windowFlags() & WIN_FRAMELESS), "必须使用操作系统原生窗口框架，禁止无边框假标题栏"
     assert not hasattr(win, "titlebar"), "禁止挂载自绘假 TitleBar"
+    hero_lbl = [w for w in win.search_page.findChildren(QtWidgets.QLabel) if w.text() == u"搜索你的本地文件"][0]
+    assert hero_lbl.fontInfo().pixelSize() >= 28, "HeroTitle 字号被覆盖: %d" % hero_lbl.fontInfo().pixelSize()
 
     # 2. 检索、筛选与清空回归
     assert not win.search_page.hero_box.btn_clear.isVisible(), "空输入框不应显示清空按钮"
@@ -84,7 +86,8 @@ def main():
         print("show_page(%-8s): %6.2f ms" % (pg, ms))
     assert max(ms for _, ms in page_times) < 50.0, page_times
 
-    # 4. 浅/深色切换耗时测试（含原生 DWM 标题栏同步染色）
+    # 4. 浅/深色切换耗时测试（零 QSS 重解析 + 原生 DWM 标题栏同帧同步）
+    qss_before = app.styleSheet()
     theme_times = []
     for mode in ("dark", "light", "dark", "light"):
         t0 = time.perf_counter()
@@ -93,8 +96,9 @@ def main():
         ms = (time.perf_counter() - t0) * 1000
         theme_times.append((mode, ms))
         print("apply_mode(%-5s)  : %6.2f ms" % (mode, ms))
+    assert app.styleSheet() == qss_before, "禁止在换肤时重写全局 QSS 触发全树重解析"
     warm_max = max(ms for _, ms in theme_times[1:])
-    assert warm_max < 80.0, "热切换耗时超标: %.1f ms" % warm_max
+    assert warm_max < 25.0, "热切换耗时超标: %.1f ms (要求 < 25ms)" % warm_max
 
     # 5. 万级结果虚拟化模型渲染耗时测试
     fake_rows = [

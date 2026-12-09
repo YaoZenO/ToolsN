@@ -1,14 +1,15 @@
 # -*- coding: utf-8 -*-
-"""YaoKit Qt 主窗口：原生系统标题栏（Win11 DWM 同色沉浸）+ 侧边栏导航 + QStackedWidget 瞬切页面。"""
+"""YaoKit Qt 主窗口：原生系统标题栏（Win11 DWM 同帧同步）+ 零 QSS 重解析极速换肤（<= 5ms）。"""
 from yaokit.core.store import Store
 from yaokit.pages.appearance import AppearancePage
 from yaokit.pages.search import SearchPage
 from yaokit.pages.settings import SettingsPage
 from yaokit.paths import APP_NAME, ICONS_DIR, IS_WINDOWS, load_settings, save_setting
 from yaokit.ui.qt import ALIGN_CENTER, QtCore, QtGui, QtWidgets
-from yaokit.ui.theme import build_qss, get_palette
+from yaokit.ui.theme import build_static_qss, current_palette, make_font, set_mode
 from yaokit.ui.widgets import (
-    NavButton, SegmentedControl, tinted_pixmap, wordmark_pixmap,
+    NavButton, SegmentedControl, ThemedBox, ThemedLabel,
+    prewarm_theme_assets, tinted_pixmap, wordmark_pixmap,
 )
 
 
@@ -23,7 +24,7 @@ def _colorref(hex_color):
 
 
 class MainWindow(QtWidgets.QMainWindow):
-    """YaoKit 主窗口外壳（100% 保留系统原生标题栏、圆角、阴影与最大化最小化关闭控件）。"""
+    """YaoKit 主窗口外壳（原生系统标题栏 + 零 CSS 重解析 < 5ms 瞬切深浅色）。"""
 
     NAV_ITEMS = (
         ("search", u"文件检索", "search"),
@@ -37,6 +38,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.mode = load_settings().get("mode") or "light"
         if self.mode not in ("light", "dark"):
             self.mode = "light"
+        set_mode(self.mode)
+
+        app = QtWidgets.QApplication.instance()
+        if app is not None and not getattr(app, "_yaokit_static_qss", False):
+            app.setFont(make_font(12))
+            app.setStyleSheet(build_static_qss())
+            app._yaokit_static_qss = True
 
         self.setWindowTitle(APP_NAME)
         self.resize(1180, 720)
@@ -46,23 +54,28 @@ class MainWindow(QtWidgets.QMainWindow):
         self._page_indices = {}
         self._win32_icons = {}
         self._qt_icons = {}
+
+        # 异步防抖落盘，严禁磁盘写操作阻塞点击换肤帧
+        self._save_timer = QtCore.QTimer(self)
+        self._save_timer.setSingleShot(True)
+        self._save_timer.timeout.connect(lambda: save_setting("mode", self.mode))
+
         self._build_ui()
         self._bind_shortcuts()
+        self._prewarm_icons()
         self.apply_mode(self.mode, persist=False)
         self.show_page("search")
+        QtCore.QTimer.singleShot(0, prewarm_theme_assets)
 
     def _build_ui(self):
-        root = QtWidgets.QWidget(self)
-        root.setObjectName("RootFrame")
+        root = ThemedBox(kind="root", parent=self)
         self.setCentralWidget(root)
 
         body = QtWidgets.QHBoxLayout(root)
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
 
-        # 侧栏（216px 宽，与内容同底色，右侧 1px hairline 分区）
-        sidebar = QtWidgets.QWidget(root)
-        sidebar.setObjectName("Sidebar")
+        sidebar = ThemedBox(kind="sidebar", parent=root)
         sidebar.setFixedWidth(216)
         sb_lay = QtWidgets.QVBoxLayout(sidebar)
         sb_lay.setContentsMargins(12, 36, 12, 18)
@@ -85,28 +98,27 @@ class MainWindow(QtWidgets.QMainWindow):
 
         sb_lay.addStretch(1)
 
-        # 底部：居中「仅本机 · 不联网」胶囊 + 居中 72×32 明暗开关
-        badge = QtWidgets.QFrame(sidebar)
-        badge.setObjectName("LocalBadge")
+        badge = ThemedBox(kind="badge", parent=sidebar)
         badge.setFixedHeight(26)
         b_lay = QtWidgets.QHBoxLayout(badge)
         b_lay.setContentsMargins(10, 0, 10, 0)
         b_lay.setSpacing(6)
         self.lock_icon = QtWidgets.QLabel(badge)
         self.lock_icon.setFixedSize(12, 12)
-        b_txt = QtWidgets.QLabel(u"仅本机 · 不联网", badge)
-        b_txt.setObjectName("LocalBadgeText")
+        b_txt = ThemedLabel(u"仅本机 · 不联网", "LocalBadgeText", badge)
         b_lay.addWidget(self.lock_icon)
         b_lay.addWidget(b_txt)
         sb_lay.addWidget(badge, 0, ALIGN_CENTER)
         sb_lay.addSpacing(8)
 
+        # instant=True：鼠标按下瞬间 1 帧瞬切，不拖泥带水
         self.seg_mode = SegmentedControl(
             (("light", ""), ("dark", "")),
             initial=self.mode,
             height=32,
             icons={"light": "sun", "dark": "moon"},
             border=True,
+            instant=True,
             parent=sidebar,
         )
         self.seg_mode.changed.connect(lambda m: self.apply_mode(m, persist=True))
@@ -114,7 +126,6 @@ class MainWindow(QtWidgets.QMainWindow):
 
         body.addWidget(sidebar)
 
-        # 页面栈（统一留白 26px 32px 24px 由各页或统一容器承担）
         self.stack = QtWidgets.QStackedWidget(root)
         self.search_page = SearchPage(self.store, self.stack)
         self.appearance_page = AppearancePage(self.stack)
@@ -131,6 +142,24 @@ class MainWindow(QtWidgets.QMainWindow):
             self._page_indices[key] = idx
 
         body.addWidget(self.stack, 1)
+
+    def _prewarm_icons(self):
+        for variant in ("light", "dark"):
+            ico_path = ICONS_DIR / ("appicon-%s.ico" % variant)
+            png_path = ICONS_DIR / ("appicon-%s_64.png" % variant)
+            src = ico_path if ico_path.is_file() else png_path
+            if src.is_file():
+                self._qt_icons[variant] = QtGui.QIcon(str(src))
+            if IS_WINDOWS and ico_path.is_file():
+                try:
+                    import ctypes
+                    user32 = ctypes.windll.user32
+                    user32.LoadImageW.restype = ctypes.c_void_p
+                    hicon = user32.LoadImageW(None, str(ico_path), 1, 0, 0, 0x0010 | 0x0040)
+                    if hicon:
+                        self._win32_icons[variant] = hicon
+                except Exception:
+                    pass
 
     def _bind_shortcuts(self):
         def bind(seq, fn):
@@ -157,32 +186,31 @@ class MainWindow(QtWidgets.QMainWindow):
             self.settings_page.refresh()
 
     def apply_mode(self, mode, persist=True):
-        """原地 QSS 换肤 + 原生 DWM 标题栏同步染色，零销毁控件、零闪烁。"""
-        self.mode = "dark" if mode == "dark" else "light"
+        """零 QSS 重解析极速换肤：DWM 原生标题栏与客户区在同一垂直同步帧（<= 5ms）原子同步变色。"""
+        self.mode = set_mode(mode)
         if persist:
-            save_setting("mode", self.mode)
+            self._save_timer.start(80)
 
-        self.setUpdatesEnabled(False)
-        try:
-            self._sync_native_titlebar()
-            app = QtWidgets.QApplication.instance()
-            if app is not None:
-                app.setStyleSheet(build_qss(self.mode))
-            self.seg_mode.apply_mode(self.mode)
-            self.seg_mode.set_value(self.mode, emit=False, animate=False)
-            for btn in self._nav_buttons.values():
-                btn.apply_mode(self.mode)
-            pal = get_palette(self.mode)
-            self.lock_icon.setPixmap(tinted_pixmap("lock", 12, pal["muted"]))
-            pm = wordmark_pixmap(self.mode, 168)
-            if pm is not None:
-                self.wordmark.setPixmap(pm)
-            self.search_page.apply_mode(self.mode)
-            self.appearance_page.apply_mode(self.mode)
-            self.settings_page.apply_mode(self.mode)
-        finally:
-            self.setUpdatesEnabled(True)
-        self.update()
+        pal = current_palette()
+        tp = QtWidgets.QToolTip.palette()
+        tp.setColor(QtGui.QPalette.ToolTipBase, QtGui.QColor(pal["card"]))
+        tp.setColor(QtGui.QPalette.ToolTipText, QtGui.QColor(pal["muted"]))
+        QtWidgets.QToolTip.setPalette(tp)
+
+        self.seg_mode.set_value(self.mode, emit=False, animate=False)
+        self.lock_icon.setPixmap(tinted_pixmap("lock", 12, pal["muted"]))
+        pm = wordmark_pixmap(self.mode, 168)
+        if pm is not None:
+            self.wordmark.setPixmap(pm)
+        self.search_page.apply_mode(self.mode)
+        self.appearance_page.apply_mode(self.mode)
+        self.settings_page.apply_mode(self.mode)
+
+        # 紧邻提交 DWM 标题栏属性与客户区同步重绘，零时间差同帧上屏
+        self._sync_native_titlebar()
+        cw = self.centralWidget()
+        if cw is not None and self.isVisible():
+            cw.repaint()
 
     def showEvent(self, event):
         super(MainWindow, self).showEvent(event)
@@ -190,16 +218,9 @@ class MainWindow(QtWidgets.QMainWindow):
         QtCore.QTimer.singleShot(60, self._sync_native_titlebar)
 
     def _sync_native_titlebar(self):
-        """同步原生标题栏图标（.ico）及 Win10/11 DWM 沉浸标题栏颜色。"""
+        """同步原生标题栏图标（PostMessageW 异步无阻塞）及 Win10/11 DWM 沉浸标题栏颜色。"""
         variant = "dark" if self.mode == "dark" else "light"
         qicon = self._qt_icons.get(variant)
-        ico_path = ICONS_DIR / ("appicon-%s.ico" % variant)
-        png_path = ICONS_DIR / ("appicon-%s_64.png" % variant)
-        if qicon is None:
-            src = ico_path if ico_path.is_file() else png_path
-            if src.is_file():
-                qicon = QtGui.QIcon(str(src))
-                self._qt_icons[variant] = qicon
         if qicon is not None:
             self.setWindowIcon(qicon)
 
@@ -210,7 +231,7 @@ class MainWindow(QtWidgets.QMainWindow):
             hwnd = int(self.winId())
             if not hwnd:
                 return
-            pal = get_palette(self.mode)
+            pal = current_palette()
             dark_flag = ctypes.c_int(1 if self.mode == "dark" else 0)
             dwmapi = ctypes.windll.dwmapi
             dwmapi.DwmSetWindowAttribute.argtypes = [
@@ -231,21 +252,18 @@ class MainWindow(QtWidgets.QMainWindow):
                 t_val = ctypes.c_int(txt)
                 dwmapi.DwmSetWindowAttribute(h_ptr, 36, ctypes.byref(t_val), ctypes.sizeof(t_val))
 
-            if ico_path.is_file():
+            hicon = self._win32_icons.get(variant)
+            if hicon:
                 user32 = ctypes.windll.user32
-                user32.LoadImageW.restype = ctypes.c_void_p
-                hicon = self._win32_icons.get(variant)
-                if not hicon:
-                    hicon = user32.LoadImageW(None, str(ico_path), 1, 0, 0, 0x0010 | 0x0040)
-                    if hicon:
-                        self._win32_icons[variant] = hicon
-                if hicon:
-                    user32.SendMessageW(h_ptr, 0x0080, 1, ctypes.c_void_p(hicon))
-                    user32.SendMessageW(h_ptr, 0x0080, 0, ctypes.c_void_p(hicon))
+                user32.PostMessageW(h_ptr, 0x0080, 1, ctypes.c_void_p(hicon))
+                user32.PostMessageW(h_ptr, 0x0080, 0, ctypes.c_void_p(hicon))
         except Exception:
             pass
 
     def closeEvent(self, event):
+        if self._save_timer.isActive():
+            self._save_timer.stop()
+            save_setting("mode", self.mode)
         try:
             self.store.close()
         except Exception:

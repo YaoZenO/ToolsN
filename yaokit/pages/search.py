@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""本地全文检索页：像素级对齐纸感档案视觉（Hero 空态 + 跨栏结果态 + 虚拟化结果列表）。"""
+"""本地全文检索页：像素级对齐纸感档案视觉（Hero 空态 + 跨栏结果态 + 零 QSS 重解析极速换肤）。"""
 import threading
 import time
 from pathlib import Path
@@ -7,15 +7,17 @@ from pathlib import Path
 from yaokit.core.store import open_path, reveal_path
 from yaokit.paths import human_size, load_settings, save_setting
 from yaokit.ui.qt import (
-    ALIGN_CENTER, CURSOR_HAND, CUSTOM_CTX_MENU, SCROLL_OFF, SINGLE_SELECTION,
+    ALIGN_CENTER, CUSTOM_CTX_MENU, SCROLL_OFF, SINGLE_SELECTION,
     USER_ROLE, QAction, QtCore, QtWidgets, Signal,
 )
 from yaokit.ui.search_widgets import (
     FolderRowDelegate, PreviewFooter, ResultListModel, ResultRowDelegate,
     SearchInputBox,
 )
-from yaokit.ui.theme import get_palette
-from yaokit.ui.widgets import Card, InfoHint, RecentChip, SegmentedControl, tinted_icon
+from yaokit.ui.theme import build_menu_qss
+from yaokit.ui.widgets import (
+    ActionButton, Card, InfoHint, RecentChip, SegmentedControl, ThemedLabel,
+)
 
 
 class SearchPage(QtWidgets.QWidget):
@@ -40,7 +42,6 @@ class SearchPage(QtWidgets.QWidget):
         self._recent = list(load_settings().get("recent") or [])[:5]
         self._mode = "light"
         self._syncing = False
-        self._chips = []
         self._debounce = QtCore.QTimer(self)
         self._debounce.setSingleShot(True)
         self._debounce.setInterval(120)
@@ -53,7 +54,6 @@ class SearchPage(QtWidgets.QWidget):
         root.setContentsMargins(32, 26, 32, 24)
         root.setSpacing(13)
 
-        # ---- 结果态跨栏顶栏（空态隐藏） ----
         self.top_header = QtWidgets.QWidget(self)
         th_lay = QtWidgets.QVBoxLayout(self.top_header)
         th_lay.setContentsMargins(0, 0, 0, 0)
@@ -61,8 +61,7 @@ class SearchPage(QtWidgets.QWidget):
 
         h_row = QtWidgets.QHBoxLayout()
         h_row.setContentsMargins(0, 0, 0, 0)
-        t = QtWidgets.QLabel(u"文件检索", self.top_header)
-        t.setObjectName("PageTitle")
+        t = ThemedLabel(u"文件检索", "PageTitle", self.top_header)
         t.setFixedHeight(34)
         h_row.addWidget(t)
         h_row.addStretch(1)
@@ -85,7 +84,6 @@ class SearchPage(QtWidgets.QWidget):
         self.top_header.setVisible(False)
         root.addWidget(self.top_header)
 
-        # ---- 工作区：左侧 248px 索引文件夹卡 + 右侧双态栈 ----
         body = QtWidgets.QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(16)
@@ -98,14 +96,10 @@ class SearchPage(QtWidgets.QWidget):
 
         lf_top = QtWidgets.QHBoxLayout()
         lf_top.setSpacing(0)
-        lf_title = QtWidgets.QLabel(u"索引文件夹", self.left_card)
-        lf_title.setObjectName("CardTitle")
-        self.folder_count_lbl = QtWidgets.QLabel(u"0 个", self.left_card)
-        self.folder_count_lbl.setObjectName("SmallMuted")
+        lf_title = ThemedLabel(u"索引文件夹", "CardTitle", self.left_card)
+        self.folder_count_lbl = ThemedLabel(u"0 个", "SmallMuted", self.left_card)
         self.folder_hint = InfoHint(self.FOLDER_TIP, self.left_card)
-        self.btn_add = QtWidgets.QPushButton(self.left_card)
-        self.btn_add.setObjectName("IconBtn28")
-        self.btn_add.setCursor(CURSOR_HAND)
+        self.btn_add = ActionButton("", kind="icon28", icon_name="plus", icon_size=15, parent=self.left_card)
         self.btn_add.setToolTip(u"选一个文件夹加进索引")
         self.btn_add.clicked.connect(self.choose_folder)
 
@@ -120,24 +114,21 @@ class SearchPage(QtWidgets.QWidget):
         l_lay.addSpacing(12)
 
         self.folder_list = QtWidgets.QListWidget(self.left_card)
-        self.folder_list.setItemDelegate(FolderRowDelegate(lambda: self._mode, self.folder_list))
+        self.folder_list.setItemDelegate(FolderRowDelegate(self.folder_list))
         self.folder_list.setHorizontalScrollBarPolicy(SCROLL_OFF)
         self.folder_list.setMouseTracking(True)
         self.folder_list.setSpacing(0)
         l_lay.addWidget(self.folder_list, 1)
 
-        self.empty_folder_hint = QtWidgets.QLabel(
-            u"还没有索引文件夹\n点右上角 + 添加", self.left_card)
-        self.empty_folder_hint.setObjectName("Faint")
+        self.empty_folder_hint = ThemedLabel(
+            u"还没有索引文件夹\n点右上角 + 添加", "Faint", self.left_card)
         self.empty_folder_hint.setAlignment(ALIGN_CENTER)
         l_lay.addWidget(self.empty_folder_hint, 1)
 
         l_lay.addSpacing(12)
         size_row = QtWidgets.QHBoxLayout()
-        s_k = QtWidgets.QLabel(u"索引占用", self.left_card)
-        s_k.setObjectName("TinyMuted")
-        self.db_size_lbl = QtWidgets.QLabel("0 KB", self.left_card)
-        self.db_size_lbl.setObjectName("TinyMuted")
+        s_k = ThemedLabel(u"索引占用", "TinyMuted", self.left_card)
+        self.db_size_lbl = ThemedLabel("0 KB", "TinyMuted", self.left_card)
         size_row.addWidget(s_k)
         size_row.addStretch(1)
         size_row.addWidget(self.db_size_lbl)
@@ -146,13 +137,9 @@ class SearchPage(QtWidgets.QWidget):
 
         lf_btns = QtWidgets.QHBoxLayout()
         lf_btns.setSpacing(6)
-        self.btn_reindex = QtWidgets.QPushButton(u"更新索引", self.left_card)
-        self.btn_reindex.setObjectName("SecondaryBtn")
-        self.btn_reindex.setCursor(CURSOR_HAND)
+        self.btn_reindex = ActionButton(u"更新索引", kind="secondary", parent=self.left_card)
         self.btn_reindex.clicked.connect(self.reindex_selected)
-        self.btn_more = QtWidgets.QPushButton(self.left_card)
-        self.btn_more.setObjectName("IconBtn34")
-        self.btn_more.setCursor(CURSOR_HAND)
+        self.btn_more = ActionButton("", kind="icon34", icon_name="dots", icon_size=15, parent=self.left_card)
         self.btn_more.setToolTip(u"更多操作")
         self.btn_more.clicked.connect(self._show_folder_menu)
         lf_btns.addWidget(self.btn_reindex, 1)
@@ -169,13 +156,10 @@ class SearchPage(QtWidgets.QWidget):
     def _make_metric(self, parent_layout, unit_text):
         grp = QtWidgets.QHBoxLayout()
         grp.setSpacing(4)
-        num = QtWidgets.QLabel("0", self.top_header)
-        num.setObjectName("MetricNum")
+        num = ThemedLabel("0", "MetricNum", self.top_header)
         grp.addWidget(num)
         if unit_text:
-            u = QtWidgets.QLabel(unit_text, self.top_header)
-            u.setObjectName("SmallMuted")
-            grp.addWidget(u)
+            grp.addWidget(ThemedLabel(unit_text, "SmallMuted", self.top_header))
         parent_layout.addLayout(grp)
         return num
 
@@ -194,15 +178,13 @@ class SearchPage(QtWidgets.QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
 
-        title = QtWidgets.QLabel(u"搜索你的本地文件", hero)
-        title.setObjectName("HeroTitle")
+        title = ThemedLabel(u"搜索你的本地文件", "HeroTitle", hero)
         title.setFixedHeight(38)
         title.setAlignment(ALIGN_CENTER)
         lay.addWidget(title)
         lay.addSpacing(10)
 
-        sub = QtWidgets.QLabel(u"文件名、文件夹名、正文，一次搜完。只在本机，不联网。", hero)
-        sub.setObjectName("HeroSub")
+        sub = ThemedLabel(u"文件名、文件夹名、正文，一次搜完。只在本机，不联网。", "HeroSub", hero)
         sub.setAlignment(ALIGN_CENTER)
         lay.addWidget(sub)
         lay.addSpacing(21)
@@ -228,22 +210,17 @@ class SearchPage(QtWidgets.QWidget):
         try_row = QtWidgets.QHBoxLayout()
         try_row.setSpacing(3)
         try_row.addStretch(1)
-        t_lbl = QtWidgets.QLabel(u"试试", hero)
-        t_lbl.setObjectName("SmallMuted")
-        try_row.addWidget(t_lbl)
+        try_row.addWidget(ThemedLabel(u"试试", "SmallMuted", hero))
         try_row.addSpacing(2)
         for kw in (u"合同", u"预算", u"报销"):
-            btn = QtWidgets.QPushButton(kw, hero)
-            btn.setObjectName("ExampleBtn")
-            btn.setCursor(CURSOR_HAND)
+            btn = ActionButton(kw, kind="example", parent=hero)
             btn.clicked.connect(lambda checked=False, w=kw: self._use_keyword(w))
             try_row.addWidget(btn)
         try_row.addStretch(1)
         lay.addLayout(try_row)
 
         lay.addSpacing(26)
-        self.hero_stats = QtWidgets.QLabel("", hero)
-        self.hero_stats.setObjectName("SmallMuted")
+        self.hero_stats = ThemedLabel("", "SmallMuted", hero)
         self.hero_stats.setAlignment(ALIGN_CENTER)
         lay.addWidget(self.hero_stats)
 
@@ -262,10 +239,8 @@ class SearchPage(QtWidgets.QWidget):
         rc_top = QtWidgets.QHBoxLayout()
         rc_top.setContentsMargins(15, 0, 15, 0)
         rc_top.setSpacing(0)
-        rc_title = QtWidgets.QLabel(u"搜索结果", self.results_card)
-        rc_title.setObjectName("CardTitle")
-        self.result_count = QtWidgets.QLabel("", self.results_card)
-        self.result_count.setObjectName("SmallMuted")
+        rc_title = ThemedLabel(u"搜索结果", "CardTitle", self.results_card)
+        self.result_count = ThemedLabel("", "SmallMuted", self.results_card)
         self.seg_filter = SegmentedControl(
             (("all", u"全部"), ("file", u"文件"), ("dir", u"文件夹")),
             initial="all", height=28, padx=9, font_px=11.5, parent=self.results_card,
@@ -286,7 +261,7 @@ class SearchPage(QtWidgets.QWidget):
         self.model = ResultListModel(self)
         self.list_view = QtWidgets.QListView(list_wrap)
         self.list_view.setModel(self.model)
-        self.list_view.setItemDelegate(ResultRowDelegate(lambda: self._mode, self.list_view))
+        self.list_view.setItemDelegate(ResultRowDelegate(self.list_view))
         self.list_view.setHorizontalScrollBarPolicy(SCROLL_OFF)
         self.list_view.setSelectionMode(SINGLE_SELECTION)
         self.list_view.setMouseTracking(True)
@@ -310,21 +285,8 @@ class SearchPage(QtWidgets.QWidget):
 
     def apply_mode(self, mode):
         self._mode = "dark" if mode == "dark" else "light"
-        pal = get_palette(self._mode)
-        self.left_card.apply_mode(self._mode)
-        self.results_card.apply_mode(self._mode)
-        self.folder_hint.apply_mode(self._mode)
-        self.seg_filter.apply_mode(self._mode)
-        self.btn_add.setIcon(tinted_icon("plus", 15, pal["muted"]))
-        self.btn_add.setIconSize(QtCore.QSize(15, 15))
-        self.btn_more.setIcon(tinted_icon("dots", 15, pal["muted"]))
-        self.btn_more.setIconSize(QtCore.QSize(15, 15))
         self.hero_box.apply_mode(self._mode)
         self.top_box.apply_mode(self._mode)
-        for chip in self._chips:
-            chip.apply_mode(self._mode)
-        self.folder_list.viewport().update()
-        self.list_view.viewport().update()
         sel = self._selected_item()
         if sel is not None:
             self._show_preview(sel)
@@ -371,7 +333,6 @@ class SearchPage(QtWidgets.QWidget):
         self.m_size.setText(sz)
 
     def _render_recent(self):
-        self._chips = []
         while self.recent_row.count():
             it = self.recent_row.takeAt(0)
             if it.widget():
@@ -381,18 +342,13 @@ class SearchPage(QtWidgets.QWidget):
             return
         self.recent_host.setVisible(True)
         self.recent_row.addStretch(1)
-        lbl = QtWidgets.QLabel(u"最近", self.recent_host)
-        lbl.setObjectName("TinyMuted")
-        self.recent_row.addWidget(lbl)
+        self.recent_row.addWidget(ThemedLabel(u"最近", "TinyMuted", self.recent_host))
         for q in self._recent:
-            chip = RecentChip(q, self._mode, self.recent_host)
+            chip = RecentChip(q, self.recent_host)
             chip.clicked.connect(self._use_keyword)
             chip.deleted.connect(self._delete_recent_one)
             self.recent_row.addWidget(chip)
-            self._chips.append(chip)
-        clr = QtWidgets.QPushButton(u"清空", self.recent_host)
-        clr.setObjectName("GhostTinyBtn")
-        clr.setCursor(CURSOR_HAND)
+        clr = ActionButton(u"清空", kind="ghost_tiny", parent=self.recent_host)
         clr.clicked.connect(self._clear_recent)
         self.recent_row.addWidget(clr)
         self.recent_row.addStretch(1)
@@ -501,6 +457,7 @@ class SearchPage(QtWidgets.QWidget):
         if not item:
             return
         menu = QtWidgets.QMenu(self)
+        menu.setStyleSheet(build_menu_qss())
         a_open = QAction(u"打开文件", menu)
         a_rev = QAction(u"在文件夹中显示", menu)
         a_copy = QAction(u"复制完整路径", menu)
@@ -516,6 +473,7 @@ class SearchPage(QtWidgets.QWidget):
 
     def _show_folder_menu(self):
         menu = QtWidgets.QMenu(self)
+        menu.setStyleSheet(build_menu_qss())
         a_open = QAction(u"打开文件夹", menu)
         a_rev = QAction(u"在资源管理器中显示", menu)
         a_rm = QAction(u"移除索引", menu)

@@ -6,10 +6,11 @@
 # ============================================================
 
 DIR=$(cd "$(dirname "$0")" && pwd)
+REPO=$(cd "$DIR/.." && pwd)
 cd "$DIR" || exit 1
 
 PY=""
-for candidate in "$DIR/.venv/bin/python3" "$DIR/.venv/bin/python" python3 python; do
+for candidate in "$REPO/.buildenv/bin/python3" "$REPO/.venv/bin/python3" "$DIR/.venv/bin/python3" "$DIR/.venv/bin/python" python3 python; do
     if command -v "$candidate" >/dev/null 2>&1; then
         PY="$candidate"
         break
@@ -36,15 +37,19 @@ if [ -z "$1" ]; then
     fi
 fi
 
+if [ -z "$1" ] && [ -f "$REPO/yaokit/app.py" ] && "$PY" -c "import yaokit.ui.qt" >/dev/null 2>&1; then
+    exec "$PY" "$REPO/yaokit/app.py"
+fi
+
 if ! "$PY" -c "import tkinter" >/dev/null 2>&1; then
     echo
-    echo "这个 Python 缺少 tkinter（图形界面库），界面打不开："
+    echo "这个 Python 缺少 PySide6/PyQt5 与 tkinter，界面打不开："
     echo "    $PY"
     echo "安装方法："
-    echo "  银河麒麟 V10 / UOS / Ubuntu：sudo apt install python3-tk"
-    echo "  中标麒麟 / NeoKylin（RPM）：  sudo yum install python3-tkinter"
+    echo "  银河麒麟 V10 / UOS / Ubuntu：sudo apt install python3-pyqt5"
+    echo "  中标麒麟 / NeoKylin（RPM）：  sudo yum install python3-qt5"
     echo
-    echo "装好后重新运行本脚本。命令行检索不依赖 tkinter，仍可直接使用："
+    echo "装好后重新运行本脚本。命令行检索仍可直接使用："
     echo "  $PY \"$DIR/ftsearch.py\" search 关键词"
     exit 1
 fi

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""检索类通用 Qt 视图控件：圆角柔光搜索框、虚拟化列表模型与双行卡片绘制委托（无业务逻辑）。"""
+"""检索类通用 Qt 视图控件：圆角柔光搜索框、虚拟化列表模型、贴边预览栏与双行卡片绘制委托（零 QSS 重解析）。"""
 import html
 import os
 import re
@@ -9,11 +9,11 @@ from pathlib import Path
 from yaokit.paths import human_size
 from yaokit.ui.qt import (
     ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, ALIGN_TOP, ALIGN_VCENTER,
-    CURSOR_HAND, DISPLAY_ROLE, ELIDE_RIGHT, TOOLTIP_ROLE, USER_ROLE, QtCore,
-    QtGui, QtWidgets, Signal,
+    DISPLAY_ROLE, ELIDE_RIGHT, TOOLTIP_ROLE, USER_ROLE, QtCore, QtGui,
+    QtWidgets, Signal,
 )
-from yaokit.ui.theme import get_palette, make_font
-from yaokit.ui.widgets import tinted_icon, tinted_pixmap
+from yaokit.ui.theme import current_palette, make_font
+from yaokit.ui.widgets import ActionButton, PillLabel, ThemedBox, ThemedLabel, tinted_pixmap
 
 
 def compact_parent(path_str):
@@ -29,10 +29,6 @@ class FolderRowDelegate(QtWidgets.QStyledItemDelegate):
 
     ROW_H = 47
 
-    def __init__(self, get_mode, parent=None):
-        super(FolderRowDelegate, self).__init__(parent)
-        self._get_mode = get_mode
-
     def sizeHint(self, option, index):
         return QtCore.QSize(option.rect.width(), self.ROW_H)
 
@@ -40,7 +36,7 @@ class FolderRowDelegate(QtWidgets.QStyledItemDelegate):
         data = index.data(USER_ROLE)
         if not isinstance(data, dict):
             return
-        pal = get_palette(self._get_mode())
+        pal = current_palette()
         rect = QtCore.QRect(option.rect.left(), option.rect.top(),
                             option.rect.width(), self.ROW_H - 3)
         painter.save()
@@ -138,10 +134,6 @@ class ResultRowDelegate(QtWidgets.QStyledItemDelegate):
 
     ROW_H = 54
 
-    def __init__(self, get_mode, parent=None):
-        super(ResultRowDelegate, self).__init__(parent)
-        self._get_mode = get_mode
-
     def sizeHint(self, option, index):
         return QtCore.QSize(option.rect.width(), self.ROW_H)
 
@@ -149,7 +141,7 @@ class ResultRowDelegate(QtWidgets.QStyledItemDelegate):
         item = index.data(USER_ROLE)
         if not item:
             return
-        pal = get_palette(self._get_mode())
+        pal = current_palette()
         rect = QtCore.QRect(option.rect.left() + 2, option.rect.top(),
                             option.rect.width() - 4, self.ROW_H - 2)
         painter.save()
@@ -264,7 +256,6 @@ class SearchInputBox(QtWidgets.QWidget):
 
     def __init__(self, placeholder, inner_height=48, parent=None):
         super(SearchInputBox, self).__init__(parent)
-        self._mode = "light"
         self._focused = False
         self.setFixedHeight(int(inner_height) + 6)
 
@@ -277,21 +268,17 @@ class SearchInputBox(QtWidgets.QWidget):
 
         self.edit = QtWidgets.QLineEdit(self)
         self.edit.setObjectName("BareInput")
+        self.edit.setFont(make_font(13))
         self.edit.setPlaceholderText(placeholder)
         self.edit.returnPressed.connect(self.submitted.emit)
         self.edit.textChanged.connect(self._on_text)
         self.edit.installEventFilter(self)
 
-        self.btn_clear = QtWidgets.QPushButton(self)
-        self.btn_clear.setObjectName("ClearInputBtn")
-        self.btn_clear.setCursor(CURSOR_HAND)
+        self.btn_clear = ActionButton("", kind="clear24", icon_name="x-glass", icon_size=12, parent=self)
         self.btn_clear.setVisible(False)
         self.btn_clear.clicked.connect(self.clear_clicked.emit)
 
-        self.kbd = QtWidgets.QLabel("Ctrl F", self)
-        self.kbd.setObjectName("KbdHint")
-        self.kbd.setFixedHeight(20)
-        self.kbd.setAlignment(ALIGN_CENTER)
+        self.kbd = PillLabel("Ctrl F", kind="kbd", parent=self)
 
         lay.addWidget(self.icon_lbl)
         lay.addWidget(self.edit, 1)
@@ -314,20 +301,20 @@ class SearchInputBox(QtWidgets.QWidget):
         return super(SearchInputBox, self).eventFilter(obj, event)
 
     def apply_mode(self, mode):
-        self._mode = "dark" if mode == "dark" else "light"
-        pal = get_palette(self._mode)
+        pal = current_palette()
         self.icon_lbl.setPixmap(tinted_pixmap("search", 18, pal["muted"]))
-        self.btn_clear.setIcon(tinted_icon("x-glass", 12, pal["muted"]))
-        self.btn_clear.setIconSize(QtCore.QSize(12, 12))
         ep = self.edit.palette()
+        ep.setColor(QtGui.QPalette.Text, QtGui.QColor(pal["text"]))
+        ep.setColor(QtGui.QPalette.Highlight, QtGui.QColor(pal["accent"]))
+        ep.setColor(QtGui.QPalette.HighlightedText, QtGui.QColor(pal["on_accent"]))
         role = getattr(QtGui.QPalette, "PlaceholderText", None)
         if role is not None:
             ep.setColor(role, QtGui.QColor(pal["faint"]))
-            self.edit.setPalette(ep)
+        self.edit.setPalette(ep)
         self.update()
 
     def paintEvent(self, event):
-        pal = get_palette(self._mode)
+        pal = current_palette()
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.Antialiasing, True)
         if self._focused:
@@ -342,32 +329,25 @@ class SearchInputBox(QtWidgets.QWidget):
         p.end()
 
 
-class PreviewFooter(QtWidgets.QFrame):
-    """结果卡片底部贴边预览栏（文件名 + 父目录 + 打开/复制 + 元信息胶囊 + 高亮摘要）。"""
+class PreviewFooter(ThemedBox):
+    """结果卡片底部贴边预览栏（零 QSS 直绘）。"""
 
     open_clicked = Signal()
     copy_clicked = Signal()
 
     def __init__(self, parent=None):
-        super(PreviewFooter, self).__init__(parent)
-        self.setObjectName("PreviewBox")
+        super(PreviewFooter, self).__init__(kind="preview", parent=parent)
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(16, 13, 16, 14)
         lay.setSpacing(8)
 
         top = QtWidgets.QHBoxLayout()
         top.setSpacing(0)
-        self.title_lbl = QtWidgets.QLabel(u"预览", self)
-        self.title_lbl.setObjectName("CardTitle")
-        self.path_lbl = QtWidgets.QLabel("", self)
-        self.path_lbl.setObjectName("TinyMuted")
-        self.btn_open = QtWidgets.QPushButton(u"打开文件", self)
-        self.btn_open.setObjectName("PrimarySmBtn")
-        self.btn_open.setCursor(CURSOR_HAND)
+        self.title_lbl = ThemedLabel(u"预览", "CardTitle", self)
+        self.path_lbl = ThemedLabel("", "TinyMuted", self)
+        self.btn_open = ActionButton(u"打开文件", kind="primary_sm", parent=self)
         self.btn_open.clicked.connect(self.open_clicked.emit)
-        self.btn_copy = QtWidgets.QPushButton(u"复制路径", self)
-        self.btn_copy.setObjectName("GhostSmBtn")
-        self.btn_copy.setCursor(CURSOR_HAND)
+        self.btn_copy = ActionButton(u"复制路径", kind="ghost_sm", parent=self)
         self.btn_copy.clicked.connect(self.copy_clicked.emit)
         top.addWidget(self.title_lbl)
         top.addSpacing(8)
@@ -379,21 +359,16 @@ class PreviewFooter(QtWidgets.QFrame):
 
         meta_row = QtWidgets.QHBoxLayout()
         meta_row.setSpacing(6)
-        self.ext_pill = QtWidgets.QLabel("", self)
-        self.ext_pill.setObjectName("MetaPill")
-        self.size_pill = QtWidgets.QLabel("", self)
-        self.size_pill.setObjectName("MetaPill")
-        self.date_pill = QtWidgets.QLabel("", self)
-        self.date_pill.setObjectName("MetaPill")
+        self.ext_pill = PillLabel("", kind="meta", parent=self)
+        self.size_pill = PillLabel("", kind="meta", parent=self)
+        self.date_pill = PillLabel("", kind="meta", parent=self)
         for w in (self.ext_pill, self.size_pill, self.date_pill):
-            w.setFixedHeight(19)
             w.setVisible(False)
             meta_row.addWidget(w)
         meta_row.addStretch(1)
         lay.addLayout(meta_row)
 
-        self.snip_lbl = QtWidgets.QLabel("", self)
-        self.snip_lbl.setObjectName("BodyText")
+        self.snip_lbl = ThemedLabel("", "BodyText", self)
         self.snip_lbl.setWordWrap(True)
         self.snip_lbl.setAlignment(ALIGN_LEFT | ALIGN_TOP)
         self.snip_lbl.setFixedHeight(34)
@@ -406,8 +381,8 @@ class PreviewFooter(QtWidgets.QFrame):
             w.setVisible(False)
         self.snip_lbl.setText(hint)
 
-    def show_item(self, item, mode):
-        pal = get_palette(mode)
+    def show_item(self, item, mode=None):
+        pal = current_palette()
         p = Path(item["path"])
         self.title_lbl.setText(p.name or item["path"])
         self.path_lbl.setText(compact_parent(item["path"]))

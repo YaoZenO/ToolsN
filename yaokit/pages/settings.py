@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""设置页：820px 主栏（索引库路径/占用/清理 + 关于 2×2 网格 + 平台落款）。"""
+"""设置页：820px 主栏（索引库路径/占用/清理 + 关于 2×2 网格 + 平台落款，零 QSS 重解析）。"""
 from yaokit.core.store import open_path
 from yaokit.paths import APP_NAME, APP_VERSION, ICONS_DIR, IS_MACOS, IS_WINDOWS, human_size
-from yaokit.ui.qt import CURSOR_HAND, KEEP_ASPECT, SMOOTH_TRANSFORM, QtGui, QtWidgets, Signal
-from yaokit.ui.theme import get_palette
-from yaokit.ui.widgets import Card, InfoHint, tinted_pixmap
+from yaokit.ui.qt import KEEP_ASPECT, SMOOTH_TRANSFORM, QtGui, QtWidgets, Signal
+from yaokit.ui.theme import current_palette
+from yaokit.ui.widgets import ActionButton, Card, InfoHint, ThemedBox, ThemedLabel, tinted_pixmap
 
 
 class SettingsPage(QtWidgets.QWidget):
@@ -20,7 +20,6 @@ class SettingsPage(QtWidgets.QWidget):
     def __init__(self, store, parent=None):
         super(SettingsPage, self).__init__(parent)
         self.store = store
-        self._mode = "light"
         self._build()
 
     def _build(self):
@@ -28,11 +27,9 @@ class SettingsPage(QtWidgets.QWidget):
         root.setContentsMargins(32, 26, 32, 24)
         root.setSpacing(0)
 
-        t = QtWidgets.QLabel(u"设置", self)
-        t.setObjectName("PageTitle")
+        t = ThemedLabel(u"设置", "PageTitle", self)
         t.setFixedHeight(34)
-        sub = QtWidgets.QLabel(u"索引库位置、占用与清理", self)
-        sub.setObjectName("PageSub")
+        sub = ThemedLabel(u"索引库位置、占用与清理", "PageSub", self)
         root.addWidget(t)
         root.addSpacing(7)
         root.addWidget(sub)
@@ -46,7 +43,6 @@ class SettingsPage(QtWidgets.QWidget):
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(0)
 
-        # ---- 索引库卡片 ----
         self.db_card = Card(col_widget)
         db_lay = QtWidgets.QVBoxLayout(self.db_card)
         db_lay.setContentsMargins(20, 20, 20, 23)
@@ -54,11 +50,9 @@ class SettingsPage(QtWidgets.QWidget):
 
         top_row = QtWidgets.QHBoxLayout()
         top_row.setSpacing(0)
-        lbl = QtWidgets.QLabel(u"索引库", self.db_card)
-        lbl.setObjectName("CardTitle")
+        lbl = ThemedLabel(u"索引库", "CardTitle", self.db_card)
         self.db_hint = InfoHint(self.DB_TIP, self.db_card)
-        self.meta_lbl = QtWidgets.QLabel("", self.db_card)
-        self.meta_lbl.setObjectName("TinyMuted")
+        self.meta_lbl = ThemedLabel("", "TinyMuted", self.db_card)
         top_row.addWidget(lbl)
         top_row.addSpacing(4)
         top_row.addWidget(self.db_hint)
@@ -67,18 +61,14 @@ class SettingsPage(QtWidgets.QWidget):
         db_lay.addLayout(top_row)
         db_lay.addSpacing(12)
 
-        path_box = QtWidgets.QFrame(self.db_card)
-        path_box.setObjectName("PathRow")
+        path_box = ThemedBox(kind="path", parent=self.db_card)
         pb_lay = QtWidgets.QHBoxLayout(path_box)
         pb_lay.setContentsMargins(10, 8, 10, 8)
         pb_lay.setSpacing(8)
         self.path_icon = QtWidgets.QLabel(path_box)
         self.path_icon.setFixedSize(14, 14)
-        self.path_lbl = QtWidgets.QLabel(str(self.store.db_path), path_box)
-        self.path_lbl.setObjectName("MonoPath")
-        self.btn_copy = QtWidgets.QPushButton(u"复制路径", path_box)
-        self.btn_copy.setObjectName("GhostRowBtn")
-        self.btn_copy.setCursor(CURSOR_HAND)
+        self.path_lbl = ThemedLabel(str(self.store.db_path), "MonoPath", path_box)
+        self.btn_copy = ActionButton(u"复制路径", kind="ghost_row", parent=path_box)
         self.btn_copy.clicked.connect(self._copy_db_path)
         pb_lay.addWidget(self.path_icon)
         pb_lay.addWidget(self.path_lbl, 1)
@@ -86,22 +76,16 @@ class SettingsPage(QtWidgets.QWidget):
         db_lay.addWidget(path_box)
         db_lay.addSpacing(10)
 
-        note = QtWidgets.QLabel(
-            u"索引只记录文件位置和正文片段，不会复制或移动原文件。", self.db_card)
-        note.setObjectName("SmallMuted")
+        note = ThemedLabel(u"索引只记录文件位置和正文片段，不会复制或移动原文件。", "SmallMuted", self.db_card)
         db_lay.addWidget(note)
         db_lay.addSpacing(14)
 
         btns = QtWidgets.QHBoxLayout()
         btns.setSpacing(8)
-        self.btn_open_dir = QtWidgets.QPushButton(u"打开所在文件夹", self.db_card)
-        self.btn_open_dir.setObjectName("SecondaryBtn")
-        self.btn_open_dir.setCursor(CURSOR_HAND)
+        self.btn_open_dir = ActionButton(u"打开所在文件夹", kind="secondary", parent=self.db_card)
         self.btn_open_dir.clicked.connect(lambda: open_path(self.store.db_path.parent))
 
-        self.btn_clear = QtWidgets.QPushButton(u"清空索引", self.db_card)
-        self.btn_clear.setObjectName("DangerBtn")
-        self.btn_clear.setCursor(CURSOR_HAND)
+        self.btn_clear = ActionButton(u"清空索引", kind="danger", parent=self.db_card)
         self.btn_clear.clicked.connect(self._clear_index)
 
         btns.addWidget(self.btn_open_dir)
@@ -111,17 +95,14 @@ class SettingsPage(QtWidgets.QWidget):
         col.addWidget(self.db_card)
         col.addSpacing(16)
 
-        # ---- 关于卡片 ----
         self.about_card = Card(col_widget)
         ab_lay = QtWidgets.QVBoxLayout(self.about_card)
         ab_lay.setContentsMargins(20, 20, 20, 23)
         ab_lay.setSpacing(0)
 
         ab_top = QtWidgets.QHBoxLayout()
-        ab_t = QtWidgets.QLabel(u"关于", self.about_card)
-        ab_t.setObjectName("CardTitle")
-        ab_v = QtWidgets.QLabel("v%s" % APP_VERSION, self.about_card)
-        ab_v.setObjectName("TinyMuted")
+        ab_t = ThemedLabel(u"关于", "CardTitle", self.about_card)
+        ab_v = ThemedLabel("v%s" % APP_VERSION, "TinyMuted", self.about_card)
         ab_top.addWidget(ab_t)
         ab_top.addStretch(1)
         ab_top.addWidget(ab_v)
@@ -142,12 +123,8 @@ class SettingsPage(QtWidgets.QWidget):
         for r, c, k, v in items:
             cell = QtWidgets.QVBoxLayout()
             cell.setSpacing(2)
-            kl = QtWidgets.QLabel(k, self.about_card)
-            kl.setObjectName("TinyMuted")
-            vl = QtWidgets.QLabel(v, self.about_card)
-            vl.setObjectName("BodyText")
-            cell.addWidget(kl)
-            cell.addWidget(vl)
+            cell.addWidget(ThemedLabel(k, "TinyMuted", self.about_card))
+            cell.addWidget(ThemedLabel(v, "BodyText", self.about_card))
             grid.addLayout(cell, r, c)
         ab_lay.addLayout(grid)
         col.addWidget(self.about_card)
@@ -159,8 +136,13 @@ class SettingsPage(QtWidgets.QWidget):
         foot_row.addStretch(1)
         self.plat_icon = QtWidgets.QLabel(col_widget)
         self.plat_icon.setFixedSize(12, 12)
-        foot = QtWidgets.QLabel("%s · %s %s" % (plat, APP_NAME, APP_VERSION), col_widget)
-        foot.setObjectName("TinyMuted")
+        w11 = ICONS_DIR / "windows11_12.png"
+        if IS_WINDOWS and w11.is_file():
+            self.plat_icon.setPixmap(
+                QtGui.QPixmap(str(w11)).scaled(12, 12, KEEP_ASPECT, SMOOTH_TRANSFORM))
+        else:
+            self.plat_icon.setVisible(False)
+        foot = ThemedLabel("%s · %s %s" % (plat, APP_NAME, APP_VERSION), "TinyMuted", col_widget)
         foot_row.addWidget(self.plat_icon)
         foot_row.addWidget(foot)
         foot_row.addStretch(1)
@@ -178,18 +160,8 @@ class SettingsPage(QtWidgets.QWidget):
         self.path_lbl.setText(str(self.store.db_path))
 
     def apply_mode(self, mode):
-        self._mode = "dark" if mode == "dark" else "light"
-        pal = get_palette(self._mode)
-        self.db_card.apply_mode(self._mode)
-        self.about_card.apply_mode(self._mode)
-        self.db_hint.apply_mode(self._mode)
+        pal = current_palette()
         self.path_icon.setPixmap(tinted_pixmap("folder", 14, pal["muted"]))
-        w11 = ICONS_DIR / "windows11_12.png"
-        if IS_WINDOWS and w11.is_file():
-            self.plat_icon.setPixmap(
-                QtGui.QPixmap(str(w11)).scaled(12, 12, KEEP_ASPECT, SMOOTH_TRANSFORM))
-        else:
-            self.plat_icon.setVisible(False)
 
     def _copy_db_path(self):
         QtWidgets.QApplication.clipboard().setText(str(self.store.db_path))

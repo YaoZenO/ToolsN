@@ -1,5 +1,10 @@
 # -*- coding: utf-8 -*-
-"""YaoKit 纸感档案色板、跨平台衬线/无衬线字体解析与统一 QSS 生成器。"""
+"""YaoKit 纸感档案色板、字体解析与零 QSS 重解析动态主题状态。
+
+核心性能设计：
+  - 严禁在深浅色切换时调用 app.setStyleSheet(...)（Qt 重解析全树 CSS 耗时 40~85 ms，导致标题栏与内容区跨帧脱节）。
+  - 所有控件字体在构造期一次性绑定，颜色在 paintEvent 中按全局 _CURRENT_MODE O(1) 读取，整窗同步重绘 <= 5 ms。
+"""
 from yaokit.paths import IS_MACOS, IS_WINDOWS
 from yaokit.ui.qt import ANTIALIAS_FONT, QtGui, font_families
 
@@ -115,8 +120,47 @@ PALETTES = {
     },
 }
 
-_QSS_CACHE = {}
+# 文字角色规格表: (px, bold, display_serif, mono, color_key)
+LABEL_SPECS = {
+    "HeroTitle": (32, False, True, False, "text"),
+    "HeroSub": (13, False, False, False, "muted"),
+    "PageTitle": (28, False, True, False, "text"),
+    "PageSub": (12, False, False, False, "muted"),
+    "CardTitle": (13, True, False, False, "text"),
+    "CardTitleLg": (14, True, False, False, "text"),
+    "MetricNum": (14, True, False, False, "text"),
+    "BodyText": (12, False, False, False, "text"),
+    "Muted": (12, False, False, False, "muted"),
+    "SmallMuted": (11, False, False, False, "muted"),
+    "TinyMuted": (10.5, False, False, False, "muted"),
+    "LocalBadgeText": (11, False, False, False, "muted"),
+    "Faint": (11, False, False, False, "faint"),
+    "MonoPath": (11, False, False, True, "text"),
+}
+
+_CURRENT_MODE = "light"
 _RESOLVED_FONTS = None
+_FONT_CACHE = {}
+_MENU_QSS_CACHE = {}
+
+
+def get_mode():
+    return _CURRENT_MODE
+
+
+def set_mode(mode):
+    global _CURRENT_MODE
+    _CURRENT_MODE = "dark" if mode == "dark" else "light"
+    return _CURRENT_MODE
+
+
+def get_palette(mode=None):
+    m = _CURRENT_MODE if mode is None else mode
+    return PALETTES["dark" if m == "dark" else "light"]
+
+
+def current_palette():
+    return PALETTES[_CURRENT_MODE]
 
 
 def resolve_fonts():
@@ -150,7 +194,11 @@ def resolve_fonts():
 
 
 def make_font(px, bold=False, display=False, mono=False):
-    """按设计稿像素尺寸构造抗锯齿 QFont。"""
+    """按设计稿像素尺寸构造抗锯齿 QFont（全局缓存复用）。"""
+    key = (round(float(px), 2), bool(bold), bool(display), bool(mono))
+    cached = _FONT_CACHE.get(key)
+    if cached is not None:
+        return cached
     body, serif = resolve_fonts()
     if mono:
         fam = "Consolas" if IS_WINDOWS else "Menlo"
@@ -162,297 +210,57 @@ def make_font(px, bold=False, display=False, mono=False):
     f.setPixelSize(max(1, int(round(px))))
     f.setStyleStrategy(ANTIALIAS_FONT)
     if display:
-        # Source Han Serif SC Heavy 自带浓墨重度，不再叠加合成粗体以免笔画糊连
         if "Heavy" not in fam and "Bold" not in fam:
             f.setBold(True)
     elif bold:
         f.setBold(True)
+    if _RESOLVED_FONTS is not None:
+        _FONT_CACHE[key] = f
     return f
 
 
-def get_palette(mode):
-    return PALETTES["dark" if mode == "dark" else "light"]
-
-
-def build_qss(mode):
-    key = "dark" if mode == "dark" else "light"
-    cached = _QSS_CACHE.get(key)
-    if cached is not None:
-        return cached
-    body_fam, serif_fam = resolve_fonts()
-    c = dict(PALETTES[key])
-    c["font_body"] = body_fam
-    c["font_serif"] = serif_fam
-    c["serif_weight"] = "normal" if "Heavy" in serif_fam else "600"
-    qss = """
-    QWidget {
-        font-family: "%(font_body)s", "Microsoft YaHei UI", "PingFang SC", sans-serif;
-        font-size: 12px;
-        color: %(text)s;
-    }
-    QMainWindow, QWidget#RootFrame {
-        background-color: %(bg)s;
-    }
-    QToolTip {
-        background-color: %(card)s;
-        color: %(muted)s;
-        border: 1px solid %(border)s;
-        border-radius: 8px;
-        padding: 8px 10px;
-        font-size: 11px;
-    }
-    QWidget#Sidebar {
-        background-color: %(sidebar)s;
-        border-right: 1px solid %(hairline)s;
-    }
-    QFrame#LocalBadge {
-        background-color: %(card)s;
-        border: 1px solid %(border)s;
-        border-radius: 13px;
-    }
-    QLabel#LocalBadgeText {
-        background: transparent;
-        color: %(muted)s;
-        font-size: 11px;
-    }
-    QFrame#PathRow {
-        background-color: %(preview)s;
-        border: none;
-        border-radius: 9px;
-    }
-    QFrame#PreviewBox {
-        background-color: %(preview)s;
-        border-top: 1px solid %(hairline)s;
-        border-bottom-left-radius: 15px;
-        border-bottom-right-radius: 15px;
-    }
+def build_static_qss():
+    """仅在启动时设置一次的极简静态样式表（严禁写 QWidget { font... } 以免覆盖控件级 setFont）。"""
+    return """
     QLineEdit#BareInput {
         background: transparent;
         border: none;
-        font-size: 13px;
-        color: %(text)s;
-        selection-background-color: %(accent)s;
-        selection-color: %(on_accent)s;
     }
-    QLabel#KbdHint {
-        background-color: %(preview)s;
-        border: 1px solid %(border)s;
-        border-radius: 6px;
-        color: %(muted)s;
-        font-size: 10px;
-        padding: 2px 6px;
-    }
-    QLabel#MetaPill {
-        background-color: %(card)s;
-        border: 1px solid %(border)s;
-        border-radius: 9px;
-        color: %(muted)s;
-        font-size: 10.5px;
-        padding: 0px 7px;
-    }
-    QLabel#HeroTitle {
-        font-family: "%(font_serif)s", "Source Han Serif SC", "Noto Serif SC", serif;
-        font-size: 32px;
-        font-weight: %(serif_weight)s;
-        color: %(text)s;
-        background: transparent;
-    }
-    QLabel#HeroSub {
-        font-size: 13px;
-        color: %(muted)s;
-        background: transparent;
-    }
-    QLabel#PageTitle {
-        font-family: "%(font_serif)s", "Source Han Serif SC", "Noto Serif SC", serif;
-        font-size: 28px;
-        font-weight: %(serif_weight)s;
-        color: %(text)s;
-        background: transparent;
-    }
-    QLabel#PageSub {
-        font-size: 12px;
-        color: %(muted)s;
-        background: transparent;
-    }
-    QLabel#CardTitle {
-        font-size: 13px;
-        font-weight: 600;
-        color: %(text)s;
-        background: transparent;
-    }
-    QLabel#CardTitleLg {
-        font-size: 14px;
-        font-weight: 600;
-        color: %(text)s;
-        background: transparent;
-    }
-    QLabel#MetricNum {
-        font-size: 14px;
-        font-weight: 600;
-        color: %(text)s;
-        background: transparent;
-    }
-    QLabel#BodyText {
-        font-size: 12px;
-        color: %(text)s;
-        background: transparent;
-    }
-    QLabel#Muted {
-        color: %(muted)s;
-        font-size: 12px;
-        background: transparent;
-    }
-    QLabel#SmallMuted {
-        color: %(muted)s;
-        font-size: 11px;
-        background: transparent;
-    }
-    QLabel#TinyMuted {
-        color: %(muted)s;
-        font-size: 10.5px;
-        background: transparent;
-    }
-    QLabel#Faint {
-        color: %(faint)s;
-        font-size: 11px;
-        background: transparent;
-    }
-    QLabel#MonoPath {
-        font-family: "Consolas", "SFMono-Regular", "Liberation Mono", monospace;
-        font-size: 11px;
-        color: %(text)s;
-        background: transparent;
-    }
-    QPushButton#IconBtn28 {
+    QListView, QListWidget {
         background: transparent;
         border: none;
-        border-radius: 8px;
-        min-width: 28px;
-        max-width: 28px;
+        outline: 0;
+    }
+    QScrollBar:vertical {
+        background: transparent;
+        width: 6px;
+        margin: 2px 0;
+    }
+    QScrollBar::handle:vertical {
+        background: rgba(140, 134, 122, 110);
+        border-radius: 3px;
         min-height: 28px;
-        max-height: 28px;
     }
-    QPushButton#IconBtn28:hover {
-        background-color: %(nav_hover)s;
+    QScrollBar::handle:vertical:hover {
+        background: rgba(140, 134, 122, 175);
     }
-    QPushButton#IconBtn34 {
-        background: transparent;
-        border: none;
-        border-radius: 9px;
-        min-width: 34px;
-        max-width: 34px;
-        min-height: 34px;
-        max-height: 34px;
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
+    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical,
+    QScrollBar:horizontal {
+        background: none;
+        height: 0;
     }
-    QPushButton#IconBtn34:hover {
-        background-color: %(nav_hover)s;
-    }
-    QPushButton#ClearInputBtn {
-        background: transparent;
-        border: none;
-        border-radius: 12px;
-        min-width: 24px;
-        max-width: 24px;
-        min-height: 24px;
-        max-height: 24px;
-    }
-    QPushButton#ClearInputBtn:hover {
-        background-color: %(nav_hover)s;
-    }
-    QPushButton#ExampleBtn {
-        background: transparent;
-        border: none;
-        border-radius: 5px;
-        color: %(accent)s;
-        font-size: 11px;
-        padding: 3px 5px;
-    }
-    QPushButton#ExampleBtn:hover {
-        background-color: %(accent_soft)s;
-    }
-    QPushButton#GhostTinyBtn {
-        background: transparent;
-        border: none;
-        border-radius: 5px;
-        color: %(muted)s;
-        font-size: 10.5px;
-        padding: 4px 6px;
-    }
-    QPushButton#GhostTinyBtn:hover {
-        background-color: %(nav_hover)s;
-        color: %(text)s;
-    }
-    QPushButton#GhostSmBtn {
-        background: transparent;
-        border: none;
-        border-radius: 8px;
-        color: %(muted)s;
-        font-size: 11px;
-        min-height: 30px;
-        max-height: 30px;
-        padding: 0 10px;
-    }
-    QPushButton#GhostSmBtn:hover {
-        background-color: %(nav_hover)s;
-        color: %(text)s;
-    }
-    QPushButton#GhostRowBtn {
-        background: transparent;
-        border: none;
-        border-radius: 7px;
-        color: %(muted)s;
-        font-size: 11px;
-        min-height: 26px;
-        max-height: 26px;
-        padding: 0 10px;
-    }
-    QPushButton#GhostRowBtn:hover {
-        background-color: %(nav_hover)s;
-        color: %(text)s;
-    }
-    QPushButton#PrimarySmBtn {
-        background-color: %(accent)s;
-        color: %(on_accent)s;
-        border: none;
-        border-radius: 9px;
-        min-height: 30px;
-        max-height: 30px;
-        padding: 0 12px;
-        font-size: 11px;
-    }
-    QPushButton#PrimarySmBtn:hover {
-        background-color: %(accent_hover)s;
-    }
-    QPushButton#PrimarySmBtn:disabled, QPushButton#GhostSmBtn:disabled {
-        opacity: 0.5;
-    }
-    QPushButton#SecondaryBtn {
-        background-color: %(btn)s;
-        color: %(text)s;
-        border: 1px solid %(border)s;
-        border-radius: 10px;
-        min-height: 34px;
-        max-height: 34px;
-        padding: 0 14px;
-        font-size: 11.5px;
-    }
-    QPushButton#SecondaryBtn:hover {
-        background-color: %(btn_hover)s;
-    }
-    QPushButton#DangerBtn {
-        background-color: %(btn)s;
-        color: %(danger)s;
-        border: 1px solid %(danger)s;
-        border-radius: 10px;
-        min-height: 34px;
-        max-height: 34px;
-        padding: 0 14px;
-        font-size: 11.5px;
-    }
-    QPushButton#DangerBtn:hover {
-        background-color: %(danger)s;
-        color: %(on_accent)s;
-    }
+    """
+
+
+def build_menu_qss(mode=None):
+    """仅用于弹出菜单实例的局部 QSS（打开菜单时按需挂载，0.1 ms）。"""
+    key = "dark" if (mode or _CURRENT_MODE) == "dark" else "light"
+    cached = _MENU_QSS_CACHE.get(key)
+    if cached is not None:
+        return cached
+    c = PALETTES[key]
+    qss = """
     QMenu {
         background-color: %(card)s;
         border: 1px solid %(border)s;
@@ -473,34 +281,6 @@ def build_qss(mode):
         background: %(hairline)s;
         margin: 4px 6px;
     }
-    QListView, QListWidget, QTextEdit {
-        background-color: transparent;
-        border: none;
-        outline: 0;
-        color: %(text)s;
-    }
-    QScrollBar:vertical {
-        background: transparent;
-        width: 6px;
-        margin: 2px 0;
-    }
-    QScrollBar::handle:vertical {
-        background: %(scroll)s;
-        border-radius: 3px;
-        min-height: 28px;
-    }
-    QScrollBar::handle:vertical:hover {
-        background: %(scroll_hover)s;
-    }
-    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
-    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
-        background: none;
-        height: 0;
-    }
-    QScrollBar:horizontal {
-        background: none;
-        height: 0;
-    }
     """ % c
-    _QSS_CACHE[key] = qss
+    _MENU_QSS_CACHE[key] = qss
     return qss

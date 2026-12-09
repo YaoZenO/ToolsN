@@ -5517,9 +5517,18 @@ def enable_dpi_awareness():
 
 
 def run_gui():
+    if not os.environ.get("YAOKIT_FORCE_TK"):
+        repo_root = str(BASE_DIR.parent)
+        if repo_root not in sys.path:
+            sys.path.insert(0, repo_root)
+        try:
+            from yaokit.app import main as run_qt_main
+            return run_qt_main()
+        except Exception:
+            pass
     if not _TK_OK:
-        print(u"缺少 tkinter，无法打开图形界面。")
-        print(u"麒麟 / UOS / Ubuntu 请先安装：sudo apt install python3-tk")
+        print(u"缺少 PySide6/PyQt5 与 tkinter，无法打开图形界面。")
+        print(u"麒麟 / UOS / Ubuntu 请先安装：sudo apt install python3-pyqt5")
         print(u"或者改用命令行：python3 ftsearch.py search 关键词")
         return 1
     enable_dpi_awareness()

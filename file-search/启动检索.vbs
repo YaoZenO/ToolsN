@@ -1,30 +1,52 @@
-' Launcher for the local full-text search tool.
-'
-' Why the tkinter probe: a Python built without Tcl/Tk starts and exits at once
-' under pythonw.exe, so the window never appears and nothing is reported.
-' Probing first lets the launcher fall through to an interpreter that works.
+' Launcher for YaoKit desktop toolbox (prefers Qt V2 yaokit/app.py, falls back to legacy Tkinter).
 Option Explicit
 
-Dim fso, sh, baseDir, engine, candidates, pyw, i
+Dim fso, sh, baseDir, repoDir, qtApp, tkEngine, qtCandidates, candidates, pyw, i
 
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set sh = CreateObject("WScript.Shell")
 
 baseDir = fso.GetParentFolderName(WScript.ScriptFullName)
-engine = fso.BuildPath(baseDir, "ftsearch.py")
+repoDir = fso.GetParentFolderName(baseDir)
+qtApp = fso.BuildPath(repoDir, "yaokit\app.py")
+tkEngine = fso.BuildPath(baseDir, "ftsearch.py")
 
-If Not fso.FileExists(engine) Then
-    MsgBox "Engine script is missing:" & vbCrLf & engine, 16, "YaoKit"
+' 1. Prefer Qt V2 (PySide6 / PyQt5) for <6ms zero-flash theme & page switching
+If fso.FileExists(qtApp) Then
+    qtCandidates = Array( _
+        fso.BuildPath(repoDir, ".buildenv\Scripts\pythonw.exe"), _
+        fso.BuildPath(repoDir, ".venv\Scripts\pythonw.exe"), _
+        fso.BuildPath(baseDir, ".venv\Scripts\pythonw.exe"), _
+        fso.BuildPath(repoDir, ".buildenv38\Scripts\pythonw.exe"))
+    pyw = ""
+    For i = 0 To UBound(qtCandidates)
+        If fso.FileExists(qtCandidates(i)) Then
+            If HasQt(qtCandidates(i)) Then
+                pyw = qtCandidates(i)
+                Exit For
+            End If
+        End If
+    Next
+    If pyw = "" Then pyw = ScanForQtPyw(sh.ExpandEnvironmentStrings("%LOCALAPPDATA%\Programs\Python"))
+    If pyw = "" Then
+        If HasQt("pythonw.exe") Then pyw = "pythonw.exe"
+    End If
+    If pyw <> "" Then
+        sh.CurrentDirectory = repoDir
+        sh.Run Quote(pyw) & " " & Quote(qtApp), 0, False
+        WScript.Quit 0
+    End If
+End If
+
+' 2. Fallback to legacy Tkinter script when no Qt runtime is installed
+If Not fso.FileExists(tkEngine) Then
+    MsgBox "Engine script is missing:" & vbCrLf & qtApp, 16, "YaoKit"
     WScript.Quit 1
 End If
 
-' Search order:
-'   1. the bundled .venv (if someone made one)
-'   2. Python 3.8 - the last release that installs on Windows 7
-'   3. whatever else is under %LOCALAPPDATA%\Programs\Python and the uv cache
-'   4. pythonw.exe on PATH
 candidates = Array( _
     fso.BuildPath(baseDir, ".venv\Scripts\pythonw.exe"), _
+    fso.BuildPath(repoDir, "tools\py38\pythonw.exe"), _
     sh.ExpandEnvironmentStrings("%LOCALAPPDATA%\Programs\Python\Python38\pythonw.exe"), _
     sh.ExpandEnvironmentStrings("%LOCALAPPDATA%\Programs\Python\Python38-32\pythonw.exe"), _
     "C:\Python38\pythonw.exe", _
@@ -52,16 +74,11 @@ End If
 sh.CurrentDirectory = baseDir
 
 If pyw = "" Then
-    MsgBox "No Python with tkinter was found." & vbCrLf & vbCrLf & _
-           "Looked in the bundled .venv, the usual Python 3.8 folders," & vbCrLf & _
-           "%LOCALAPPDATA%\Programs\Python, the uv cache and PATH." & vbCrLf & vbCrLf & _
-           "Install Python 3.8.10 from python.org (the last version that" & vbCrLf & _
-           "runs on Windows 7), then start this launcher again." & vbCrLf & vbCrLf & _
-           "Details: docs folder.", 16, "YaoKit"
+    MsgBox "No Python with PySide6/PyQt5 or tkinter was found.", 16, "YaoKit"
     WScript.Quit 1
 End If
 
-sh.Run Quote(pyw) & " " & Quote(engine), 0, False
+sh.Run Quote(pyw) & " " & Quote(tkEngine), 0, False
 
 
 ' ---------------------------------------------------------------- helpers
@@ -69,8 +86,23 @@ Function Quote(text)
     Quote = Chr(34) & text & Chr(34)
 End Function
 
-' Run "<pythonw> -c ""import tkinter""" hidden and wait for it.
-' Exit code 0 means tkinter is importable.
+Function HasQt(pythonwPath)
+    Dim rc
+    HasQt = False
+    On Error Resume Next
+    rc = sh.Run(Quote(pythonwPath) & " -c " & Quote("import PySide6"), 0, True)
+    If Err.Number = 0 And rc = 0 Then
+        HasQt = True
+        On Error GoTo 0
+        Exit Function
+    End If
+    Err.Clear
+    rc = sh.Run(Quote(pythonwPath) & " -c " & Quote("import PyQt5"), 0, True)
+    If Err.Number = 0 And rc = 0 Then HasQt = True
+    Err.Clear
+    On Error GoTo 0
+End Function
+
 Function HasTkinter(pythonwPath)
     Dim rc
     HasTkinter = False
@@ -83,7 +115,24 @@ Function HasTkinter(pythonwPath)
     On Error GoTo 0
 End Function
 
-' One level deep: <root>\<any sub folder>\pythonw.exe
+Function ScanForQtPyw(rootDir)
+    Dim folder, subFolder, candidate
+    ScanForQtPyw = ""
+    If Not fso.FolderExists(rootDir) Then Exit Function
+    On Error Resume Next
+    Set folder = fso.GetFolder(rootDir)
+    For Each subFolder In folder.SubFolders
+        candidate = fso.BuildPath(subFolder.Path, "pythonw.exe")
+        If fso.FileExists(candidate) Then
+            If HasQt(candidate) Then
+                ScanForQtPyw = candidate
+                Exit Function
+            End If
+        End If
+    Next
+    On Error GoTo 0
+End Function
+
 Function ScanForPyw(rootDir)
     Dim folder, subFolder, candidate
     ScanForPyw = ""
