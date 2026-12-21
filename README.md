@@ -1,6 +1,8 @@
 # YaoKit
 
-一个 Windows 工具箱：纯本地运行、不联网、免安装依赖。左侧导航在几个工具之间切换，新工具加一页即可。
+一个纯本地运行、不联网、免安装依赖的桌面工具箱。左侧导航在几个工具之间切换，新工具加一页即可。
+
+当前内置四个页面：**本地全文检索**、**系统外观**、**设置**、**批量改名**。
 
 这个名字换过两次：`FileSearch` → `yytools` → `YaoKit`。旧名字只留在历史提交和 v0.1.1 的发行包里，程序本身、安装目录、索引库路径都已统一为 `YaoKit`。
 
@@ -9,10 +11,6 @@
 | 浅色 / 深色检索页 | 系统外观页 |
 | --- | --- |
 | ![检索-深色](docs/screenshots/search-dark.png) | ![系统外观](docs/screenshots/appearance-light.png) |
-
-同一页在 Linux（Ubuntu 22.04，由 CI 渲染）上的样子，字号与间距依赖系统字体，排版与 Windows 一致：
-
-![Linux 检索页](docs/screenshots/search-linux.png)
 
 ## 目录
 
@@ -26,135 +24,168 @@
 
 ## 平台支持
 
-| 平台 | 检索 | 深浅色切换 | 验证状态 |
-| --- | --- | --- | --- |
-| Windows 10 / 11 | ✅ | ✅ | 已验证 |
-| Windows 7 SP1 32 位 | ✅ | 不支持（该系统无全局深浅色） | 已验证：Hyper-V 真机全流程测试，需先装 [KB2533623](https://github.com/YaoZenO/YaoKit/releases/download/v0.1.1/Windows6.1-KB2533623-x86.msu) 与 KB2999226 |
-| macOS 10.14+ | ✅ | ✅（改写 `AppleInterfaceStyle`） | v0.1.1 起由 CI 在 `macos-latest`（arm64）与 `macos-15-intel`（x64）上真实构建，冒烟启动通过；AppleInterfaceStyle 改写逻辑未在实机深度验证 |
-| Linux（银河麒麟 / 中标麒麟 / UOS / Ubuntu） | ✅ | 不支持 | CI 在 Ubuntu 20.04 容器构建并冒烟启动；麒麟实机的双击 `.sh` 行为、系统中文字体名未验证 |
+界面基于 Qt，通过一层兼容垫片同时支持 PySide6 与 PyQt5：源码里是 try/except 双路导入，装了哪套用哪套。
 
-检索范围：文件名、文件夹名、文件正文三处同时匹配。选中目录后递归遍历所有层级子目录，
-子文件夹本身也会进索引——只放了子文件夹、没有可读文档的目录，同样能按文件夹名搜到。
+| 平台 | 解释器与 Qt 绑定 | 验证状态 |
+| --- | --- | --- |
+| Windows 10 / 11 64 位 | Python 3.11 / 3.12 + PySide6 | 本机已验证：PySide6 6.12.1 + Python 3.12.14 跑通全部测试与打包往返 |
+| Windows 7 SP1 32 位 | Python 3.8.10 + PyQt5 5.15.4 | 本机已验证：PyQt5 5.15.4 + Python 3.8.10 跑通全部测试；**未在 Win7 真机验证** |
+| 银河麒麟 V10 / UOS / Ubuntu 20.04+ | Python 3.8+ + PyQt5 或 PySide6 | CI 在 Ubuntu 20.04 容器构建并冒烟启动；**麒麟实机未验证** |
+| macOS 10.14+（Intel & Apple Silicon） | Python 3.8+ + PySide6 | CI 构建并冒烟启动；**未在实机深度验证** |
+
+三条硬约束贯穿全仓库（见 [AGENTS.md](AGENTS.md)）：
+
+1. 所有代码必须兼容 **Python 3.8.10** 语法（Win7 能装的最后一个大版本）。
+2. `yaokit/core/` 是纯业务层，**严禁导入任何 GUI 库**。
+3. 界面改动必须实机抓帧验收，性能宣称必须附实测数字。
+
+检索范围：文件名、文件夹名、文件正文三处同时匹配。选中目录后递归遍历所有层级子目录，子文件夹本身也会进索引——只放了子文件夹、没有可读文档的目录，同样能按文件夹名搜到。
 
 已知限制：扫描件 PDF 暂不支持 OCR，只提取文字层。
 
 ## 获取与运行
 
-**方式一：下载发行版（推荐）**
+**方式一：下载发行版**
 
-到 [Releases](https://github.com/YaoZenO/YaoKit/releases/latest) 下载最新版，按系统选择：
+到 [Releases](https://github.com/YaoZenO/YaoKit/releases/latest) 下载。发行版已内置运行环境，不需要另装 Python。
 
-| 系统 | 选哪个文件 |
-| --- | --- |
-| Windows 10 / 11 | `WindowsTools-Win10-11-0.1.1-setup.exe`（安装版）或 `WindowsTools-0.1.1-win10-11-portable.zip`（便携版，解压即用） |
-| Windows 7 SP1 32 位 | `WindowsTools-Win7-0.1.1-setup.exe` 或 `WindowsTools-0.1.1-win7-portable.zip` |
-| macOS（Apple Silicon） | `WindowsTools-0.1.1-macos-arm64.dmg` |
-| macOS（Intel） | `WindowsTools-0.1.1-macos-x64.dmg` |
-| Linux（Debian 系 / 银河麒麟 V10 / UOS） | `WindowsTools-0.1.1-linux-amd64.deb` 或 `WindowsTools-0.1.1-linux-portable.tar.gz` |
-
-v0.1.1 的五类包是在改名之前构建的，文件名仍带旧品牌 `WindowsTools`；装出来的程序窗口标题和 exe 名同样是旧的。改名之后重新构建的包才会用 `YaoKit` 命名。
-
-发行版已内置运行环境，不需要另装 Python。Linux 包基于 Ubuntu 20.04（glibc 2.31）构建，兼容麒麟 V10 / UOS 等较老发行版；更新的发行版可直接使用。macOS / Linux 包由 GitHub Actions 在真实系统上构建并通过启动冒烟测试。
-
-**便携版怎么用**：下载 `.zip` 后**整个解压**到一个有写权限的目录，双击 `YaoKit.exe` 即可，不要只把 exe 拖出来（运行库在 `_internal\` 里，两者必须在一起），也不要在压缩软件里直接双击。包内自带 `使用说明.txt`；打不开时双击 `诊断.bat`，会生成 `诊断报告.txt`（含依赖版本、目录可写性、索引库位置），把这份文件发出来就能定位问题。索引库写在同目录的 `data\`，该目录不可写（例如放在 Program Files 或只读 U 盘）时自动改用用户数据目录。
-
-每个便携包在打包脚本里都做过「解压 → 跑自检 → 跑界面自检」的往返验证，组件缺失会让打包直接失败，不会发出去。
-
-**Windows 7 专用说明**：需要 SP1，并先装两个微软官方补丁，装完重启一次：KB2533623（缺它报「DLL load failed … 参数不正确」，Release 附件已提供 `Windows6.1-KB2533623-x86.msu`）、KB2999226（通用 C 运行库，缺它报缺少 `api-ms-win-crt-*.dll`）。Win7 只能用 32 位包，混用会报「不是有效的 Win32 应用程序」。
-
-**方式二：从源码运行（所有平台）**
+**方式二：从源码运行**
 
 ```
 git clone https://github.com/YaoZenO/YaoKit.git
 ```
 
-需要 Python 3.8 及以上。Windows 上没有 Python 的话，见 `file-search/docs/安装步骤-Windows.txt`（Win7 最后支持的版本是 3.8.10）；麒麟见 `file-search/docs/安装步骤-麒麟.txt`。三个依赖已放在 `file-search/lib/`，不用 `pip install`。
+需要 Python 3.8 及以上，另装一套 Qt 绑定：
+
+| 系统 | 命令 |
+| --- | --- |
+| Windows 10 / 11 | `pip install PySide6` |
+| Windows 7 SP1 32 位 | `pip install "PyQt5==5.15.4"` |
+| 麒麟 / UOS / Ubuntu | `sudo apt install python3-pyqt5` |
+
+三个解析依赖（pypdf / olefile / xlrd）已放在 `vendor/`，不用 `pip install`。详细步骤见 [docs/安装步骤-Windows.txt](docs/安装步骤-Windows.txt) 与 [docs/安装步骤-麒麟.txt](docs/安装步骤-麒麟.txt)。
 
 ## 工具列表
 
-| 工具 | 用途 | 位置 |
-| --- | --- | --- |
-| **file-search** 本地检索 | 按文件名、文件夹名、正文检索（Word / Excel / PPT / PDF / WPS / 纯文本），递归所有子目录 | `file-search/` |
-| **theme-switcher** 深浅色切换 | 一键切换 Windows 浅色 / 深色，已并入工具箱的「系统外观」页，桌面快捷方式仍可用 | `theme-switcher/` |
+| 页面 | 用途 | 快捷键 | 实现 |
+| --- | --- | --- | --- |
+| 文件检索 | 按文件名、文件夹名、正文检索（Word / Excel / PPT / PDF / WPS / 纯文本），递归所有子目录 | `Ctrl+1` | `yaokit/pages/search.py` |
+| 系统外观 | 切换 Windows / macOS 全局深浅色，带实时迷你预览 | `Ctrl+2` | `yaokit/pages/appearance.py` |
+| 设置 | 索引库位置、占用、打开所在文件夹、清空索引 | `Ctrl+3` | `yaokit/pages/settings.py` |
+| 批量改名 | 预览后批量重命名，每批落盘可撤销 | `Ctrl+4` | `yaokit/pages/rename.py` |
+
+`Ctrl+F` 回到检索框，`F5` 更新索引，`Esc` 清空搜索。
 
 ## 快速上手
 
 ### 检索
 
-Windows 双击 `file-search\启动检索.vbs`，Linux 双击 `file-search/启动检索.sh`。
+Windows 双击 `scripts\启动检索.vbs`，Linux 双击 `scripts/启动检索.sh`。
 
-窗口左边是导航栏：**文件检索 / 系统外观 / 设置**，点一下换页（`Ctrl+1/2/3` 同效）。导航栏左下角的太阳 / 月亮只切换本窗口的明暗，并且会被记住。它和系统深浅色是两件事。
-
-首次使用：
+导航栏左下角的太阳 / 月亮只切换**本窗口**的明暗，并且会被记住。它和系统深浅色是两件事。
 
 1. 在文件检索页左栏点「添加文件夹」，选一个目录，程序会立刻建索引（含所有层级子目录）。
 2. 以后点「更新索引」，只处理新增和改动过的文件，并清掉已删除的条目。
-3. 搜索框输入关键词，回车出结果。结果表第一列标明类型：文件夹结果双击直接进入该文件夹，文件结果双击打开文件；选中后可预览片段。
+3. 搜索框输入关键词，回车出结果。文件夹结果双击直接进入该文件夹，文件结果双击打开文件；选中后可预览片段。
 
-命令行用法（需先 `cd file-search`）：
+命令行用法：
 
 ```
-python ftsearch.py index D:\资料 E:\文档
-python ftsearch.py search 论坛
-python ftsearch.py stats
-python ftsearch.py doctor         环境自检，打不开时先跑这个
+python scripts/ftsearch.py index D:\资料 E:\文档
+python scripts/ftsearch.py search 论坛
+python scripts/ftsearch.py stats
+python scripts/ftsearch.py doctor         环境自检，打不开时先跑这个
+python scripts/ftsearch.py selftest       界面自检，不显示窗口
 ```
+
+不带参数直接运行等于打开图形界面。
 
 索引库位置：便携版在同目录 `data\`，源码运行在 Windows `%LOCALAPPDATA%\YaoKit\index.db`、Linux `~/.local/share/YaoKit/index.db`。
 
-遇到问题可运行环境自检：`file-search\体检.bat`（Linux 用 `体检.sh`），或 `python ftsearch.py doctor`。
+遇到问题可运行环境自检：`scripts\体检.bat`（Linux 用 `体检.sh`），或 `python scripts/ftsearch.py doctor`。
 
-### 深浅色切换
+### 系统深浅色
 
-两种用法，改的是同一个东西（Windows 全局主题）：
+「系统外观」页只改**系统的**全局外观（任务栏、开始菜单和已适配的应用会立刻跟着变），不改本窗口。本窗口的明暗在导航栏左下角单独切换，两者互不影响。
 
-1. **在工具箱里点**：导航栏 →「系统外观」，点浅色或深色缩略图，系统和窗口一起切换。当前生效的一张有蓝色描边和勾。
-2. **不开界面**：双击 `theme-switcher\切换深浅色.vbs`。
-
-想要热键：右键 `theme-switcher\创建桌面快捷方式.ps1` → 使用 PowerShell 运行，会生成桌面快捷方式并绑定 `Ctrl+Alt+T`。
-
-命令行：
+不开界面也能切：双击 `scripts\theme-switcher\切换深浅色.vbs`。想要热键，右键 `创建桌面快捷方式.ps1` → 使用 PowerShell 运行，会生成桌面快捷方式并绑定 `Ctrl+Alt+T`。
 
 ```
-powershell -File theme-switcher\ThemeSwitch.ps1 -Mode light|dark|status
+powershell -File scripts\theme-switcher\ThemeSwitch.ps1 -Mode light|dark|status
 ```
 
-原理：改写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize` 下的 `AppsUseLightTheme` / `SystemUsesLightTheme`，再广播 `WM_SETTINGCHANGE("ImmersiveColorSet")`。任务栏、开始菜单和已适配的应用会立刻跟着变，不用重启资源管理器。
+原理：改写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize` 下的 `AppsUseLightTheme` / `SystemUsesLightTheme`，再广播 `WM_SETTINGCHANGE("ImmersiveColorSet")`。Win7 与麒麟没有系统级深色开关，该页只显示一句说明，不出现切换控件。
+
+### 批量改名
+
+流程固定：选文件夹 → 改规则 → 看预览 → 开始重命名 → 随时可撤销。
+
+1. 点「选择文件夹」，程序递归扫描（「递归子目录」默认开，「含隐藏文件」默认关）。
+2. 左侧规则按固定顺序执行，界面上从上到下就是这个顺序：命名模板 → 查找与替换 → 序号 → 大小写 → 冲突处理。
+3. 右侧预览逐行对照原名与新名，第一列是勾选框；预览上方有全选 / 反选 / 清空，右边的扩展名胶囊可以只保留某几类文件，「只看问题项」只留冲突、非法与跳过。
+4. 「开始重命名」只处理勾选中的行；超过 100 项或存在冲突、非法项时先弹确认框，执行中可以取消。
+5. 撤销有两个入口：「撤销上一批」与「历史批次」。撤销按日志逐项还原，被外部改过的文件会跳过而不是覆盖。
+
+安全底线：就地改名，不移动不复制；默认只改主名、扩展名自动保留；不提供覆盖同名；每一项先落盘日志再改名，日志写不进去就拒绝执行。
+
+本期不做：文件夹改名、EXIF 拍摄时间、规则预设、导出失败清单、规则链自由排序。完整方案见 [docs/批量重命名-需求与实现方案-20261205.md](docs/批量重命名-需求与实现方案-20261205.md)。
 
 ## 目录结构
 
 ```
 YaoKit/
-├─ file-search/               本地检索
-│  ├─ ftsearch.py             主程序（命令行 + 图形界面）
-│  ├─ 启动检索.vbs / .sh       双击启动（Windows 无控制台窗口 / Linux）
-│  ├─ 体检.bat / .sh           环境自检
-│  ├─ lib/                    纯 Python 依赖（vendored，免 pip）
-│  ├─ docs/                   使用说明与各平台安装步骤
-│  └─ samples/                示例文件（doc/xls/ppt/wps），用来试检索
-├─ theme-switcher/            深浅色切换
-│  ├─ ThemeSwitch.ps1         切换引擎
-│  ├─ 切换深浅色.vbs           双击切换
-│  └─ 创建桌面快捷方式.ps1      生成快捷方式并绑定 Ctrl+Alt+T
-├─ install/                   Inno Setup 安装脚本 + 绿色包打包校验脚本
-├─ .github/workflows/         CI：macOS（双架构 dmg）/ Linux（deb + tar.gz）构建、冒烟测试并自动挂 Release
-├─ dev/                       回归脚本、截图脚本与设计笔记
-└─ docs/screenshots/          README 用的截图
+├─ yaokit/                   主程序包
+│  ├─ app.py                 Qt 图形界面入口
+│  ├─ cli.py                 命令行入口（index / search / stats / reset / doctor / selftest）
+│  ├─ paths.py               路径、版本号、数据目录探测、离线依赖定位
+│  ├─ core/                  纯核心业务（零 GUI 依赖）
+│  │  ├─ extractors.py       正文提取（doc/xls/ppt/wps/pdf/docx/xlsx/pptx/纯文本）
+│  │  ├─ store.py            SQLite 索引库与检索
+│  │  ├─ system_theme.py     系统全局深浅色
+│  │  ├─ rename.py           批量重命名规则、扫描、计划、执行
+│  │  ├─ rename_journal.py   JSONL 撤销日志与批次还原
+│  │  ├─ rename_platform.py  跨平台文件操作与约束
+│  │  └─ rename_select.py    勾选与扩展名筛选（纯逻辑，可属性测试）
+│  ├─ ui/                    公共 UI 框架层（Qt 兼容垫片、主题、控件、原生标题栏同步）
+│  └─ pages/                 各工具独立页面（一个工具一个文件）
+├─ vendor/                   纯 Python 离线依赖（pypdf / olefile / xlrd / typing_extensions）
+├─ assets/                   运行期图标资产（icons/ 成品、svg/ 源文件）
+├─ scripts/                  启动器、体检脚本、ftsearch 兼容入口、theme-switcher
+├─ tests/                    自动化测试与 samples/ 示例文件
+├─ dev/                      开发工具脚本（图标生成、离屏抓图、性能基准）
+├─ docs/                     全部文档
+├─ build/ & install/         PyInstaller spec、版本信息、Inno Setup 与绿色包校验脚本
+└─ .github/workflows/        CI：Linux / macOS 构建、UI 回归、截图
 ```
 
-构建产物（`dist/`、`dist-win7/`、`release/`）与本地构建工具（`build/`、`tools/`）不入库。
+构建产物（`dist/`、`dist-win7/`、`_dist/`、`release/`）与本地构建工具（`tools/`）不入库。
 
 ## 开发
 
-- 目标解释器是 **Python 3.8.10**，所以不能用 3.9+ 语法（海象运算符、`dict |`、内置泛型注解等）。
-- 中文检索不依赖 FTS5 trigram，而是写入时自建 bigram 倒排，SQLite 3.31+ 即可。
-- 支持 `.doc`、`.xls`、`.ppt`、`.wps`、`.et`、`.dps` 等老格式，不需要安装 Office。
-- 界面是 tkinter + ttk。加工具只需在 `SearchWindow.PAGES` 登记一项，并写一个 `_build_xxx_page`。
-- 改完界面先跑 `dev/` 下的 `verify_ui.py` 和 `verify_system_theme.py`，再截图确认。设置 `WT_HIDDEN=1` 时窗口全透明，不占桌面。
-- 改了索引或检索逻辑，先跑 `python dev/test_search.py`（30 秒内跑完，不碰真实索引库）。
-- 图标源文件是 `file-search/assets/svg/yaokit-icon-light.svg` 与 `yaokit-icon-dark.svg`，改完跑 `python dev/build_app_icons.py`，会重出两套各尺寸 PNG 和 `build/app.ico`。
+**跑测试**（全部自绘 harness，直接当脚本运行，不依赖 pytest）：
 
-打 Windows 发行版的完整流程：
+```
+python tests/test_core_properties.py      # 历史 Bug 回归与核心属性测试
+python tests/test_rename_props.py         # 批量重命名引擎属性测试
+python tests/test_rename_select.py        # 勾选与扩展名筛选属性测试
+python tests/test_qt_ui.py                # Qt 界面回归、架构红线、性能门槛
+python dev/test_search.py                 # 索引与检索场景回归
+```
+
+每个文件都可以换解释器跑，用 `.buildenv38/Scripts/python.exe`（3.8 + PyQt5）与 `.buildenv/Scripts/python.exe`（3.12 + PySide6）各跑一遍就是双绑定验证。
+
+**性能门槛**（`tests/test_qt_ui.py` 内断言，本机实测）：
+
+| 指标 | 门槛 | 实测 |
+| --- | --- | --- |
+| 热切页 | ≤ 15 ms | 4–9 ms |
+| 浅/深色切换（含标题栏同步，6 次中位数） | ≤ 25 ms | 10–20 ms |
+| 万级检索结果渲染 | ≤ 15 ms | 0.3–0.5 ms |
+| 万级改名预览渲染 | ≤ 15 ms | 8–13 ms |
+
+换肤不重写 `app.styleSheet()`——Qt 重解析全树 CSS 要 40–85 ms，会让标题栏和内容区跨帧脱节。颜色在 `paintEvent` 里按全局模式 O(1) 读取。
+
+**打 Windows 发行版**：
 
 ```
 .buildenv/Scripts/python.exe -m PyInstaller --noconfirm --distpath dist --workpath build/pyi build/yaokit.spec
@@ -162,24 +193,26 @@ YaoKit/
 python install/package_portable.py --dist dist/YaoKit --variant win10-11
 python install/package_portable.py --dist dist-win7/YaoKit --variant win7
 tools/innosetup/ISCC.exe install/yaokit.iss
-tools/innosetup/ISCC.exe /DVariant=win7 install/yaokit.iss
 ```
 
-版本号统一由根目录 `VERSION` 文件管理（`build/version_info.txt` 发版时同步更新）。
+spec 的入口是 `yaokit/cli.py` 而不是 `yaokit/app.py`：`app.py` 只做 `MainWindow().show()`、不解析 argv，打成 windowed exe 后 `YaoKit.exe doctor` 会直接开一个窗口挂到超时，绿色包里的 `诊断.bat` 与打包自检全部失效。
 
-`package_portable.py` 会校验组件、内置使用说明与诊断脚本、跑一遍 doctor 与 selftest，
-再把成品 zip 解到临时目录复跑一次；任何一步不过就中止，不会留下半成品包。
+`package_portable.py` 会校验组件（含 Qt 运行库与 `platforms` 插件）、内置使用说明与诊断脚本、跑一遍 `doctor` 与 `selftest`，再把成品 zip 解到临时目录复跑一次；任何一步不过就中止，不会留下半成品包。
+
+版本号统一由根目录 `VERSION` 文件管理。
 
 更多内容：
 
+- [AGENTS.md](AGENTS.md)：仓库协作铁律（平台约束、目录职责、五项工程守则）
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)：架构说明
 - [dev/README.md](dev/README.md)：开发工具的用法
-- [dev/NOTES.md](dev/NOTES.md)：设计笔记，包括自绘圆角、图标栅格化、DWM 标题栏、ICO 的 BGRA 顺序等踩坑记录
+- [dev/NOTES.md](dev/NOTES.md)：设计笔记与踩坑记录
 
 ## 许可
 
 本项目以 [GPL-3.0](LICENSE) 发布。
 
-`file-search/lib/` 内置了以下纯 Python 包，均为与 GPL-3.0 兼容的宽松许可证，各自遵循其原许可（许可文件在各自目录内，分发时请保留）：
+`vendor/` 内置了以下纯 Python 包，均为与 GPL-3.0 兼容的宽松许可证，各自遵循其原许可（许可文件在各自目录内，分发时请保留）：
 
 | 包 | 版本 | 许可证 | 说明 |
 | --- | --- | --- | --- |

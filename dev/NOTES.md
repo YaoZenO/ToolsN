@@ -1,112 +1,101 @@
 # 开发与设计笔记
 
-> 从根目录 README 迁出的实现细节与踩坑记录。工具用法见 [根目录 README](../README.md)，回归脚本见 [README.md](README.md)。
+> 从根目录 README 迁出的实现细节与踩坑记录。工具用法见 [README.md](README.md)，仓库铁律见 [../AGENTS.md](../AGENTS.md)。
 
-- 目标解释器 **Python 3.8.10**：Win7 能装的最后一个大版本，因此代码不能用 3.9+ 语法（海象、`dict |`、内置泛型注解等）。
+## 平台与语法
+
+- 目标解释器 **Python 3.8.10**：Win7 能装的最后一个大版本，因此代码不能用 3.9+ 语法（海象、`dict |`、`match/case`、内置泛型注解 `list[str]`）。每次提交前过一遍 3.8 `py_compile`。
+- Qt 走双绑定兼容层 `yaokit/ui/qt.py`：PySide6（Win10/11、macOS）优先，ImportError 时回退 PyQt5（Win7 32 位、银河麒麟）。**两者在 Qt5/Qt6 里的类位置不一样**，兼容层必须显式桥接，漏一个就只在其中一套绑定上炸：
+  - `QAction`：Qt5 在 `QtWidgets`，Qt6 在 `QtGui`。
+  - `QShortcut`：同上。这条是实测踩出来的——PyQt5 下 `QtGui.QShortcut` 直接 `AttributeError`，主窗口构造失败。
+  - `exec()` / `exec_()`：Qt6 才有 `exec`。
+  - `QFontDatabase.families()`：Qt5 是实例方法，Qt6 是静态方法，得 try `TypeError`。
+  - 作用域枚举：`Qt.AlignmentFlag.AlignLeft`（Qt6）vs `Qt.AlignLeft`（Qt5），统一走 `_enum()`。
+  - 自定义角色：`Qt.ItemDataRole.UserRole + 1` 在 Qt6 会 `TypeError`（枚举不支持相加），得先 `int()` 再加，见 `_role_offset()`。
 - 中文检索**不依赖** FTS5 trigram（SQLite 3.34 才有，Win7 自带 3.31 没有），而是写入时自建 bigram 倒排，任何 3.31+ 都能跑。
-- `lib/` 里的依赖是 vendored 的纯 Python 包，直接进版本库，这样目标机器不用联网装包：
-  - pypdf 3.17.4（3.17 是最后支持 Python 3.8 的版本线）
-  - xlrd 2.0.1、olefile 0.47、typing_extensions 4.12.2
+- `vendor/` 里的依赖是 vendored 的纯 Python 包，直接进版本库，目标机器不用联网装包：pypdf 3.17.4（3.17 是最后支持 Python 3.8 的版本线）、xlrd 2.0.1、olefile 0.47、typing_extensions 4.12.2。
 - 老格式解析：`.doc` 走 OLE2 piece table，`.ppt` 读 TextCharsAtom / TextBytesAtom，`.xls` 交给 xlrd，`.wps/.et/.dps` 按 OLE2 内部流名路由。
-- 界面是 tkinter + ttk（固定 `clam` 主题保证 Windows / Linux / macOS 观感一致）。外壳是「侧边栏导航 + 内容区」，一个工具一页，加工具只需在 `SearchWindow.PAGES` 登记一项并写一个 `_build_xxx_page`。
-- 窗口是一整块：侧栏与内容同色，中间只用一条 1px 细线分区；Win11 上还会通过 DWM 把系统标题栏染成同一个底色
-  （`DWMWA_CAPTION_COLOR` 35 / `DWMWA_TEXT_COLOR` 36），标题栏和下面的工具区不会切成两截。
-  两个坑记在这里：`winfo_id()` 是内层窗口，DWM 只认外层 Toplevel，得先 `GetParent`，而 ctypes 不声明
-  `restype` 会把它截成 32 位有符号数，句柄一大就变负数，之后每个 `DwmSetWindowAttribute` 都返回 E_HANDLE 而静默失败；
-  另外窗口没合成之前它可能「返回成功」却在首帧被重置，所以前 1.2 秒要重设几遍。
-  Win10 及更早不认这两个属性，退回系统默认色，其余不受影响。
-- 圆角全部自绘：逐像素算覆盖率的 Canvas 贴图。卡片 18、输入框 14、按钮与导航 12、内嵌区块 12——
-  同一个比例往下收，不会出现「搜索框的圆和别处不一样」；嵌套时内层 = 外层 − 间隙。
-  覆盖率不做二维格点采样（4×4 只有 17 级灰，放大就是台阶），而是把每行竖着切 48 刀、对每个像素求「这条竖线有多长在形状里」，
-  横向天然是连续分数。整张贴图只用 6~10 次 `put`：底、主体各一次矩形，四个角各一次多行字符串，
-  以前逐行刷中段要几百次 Tcl 调用，换主题重建界面时能占掉一半时间。
-- 圆角不是「圆弧 + 直线」拼接，而是超椭圆 `((r-dx)/r)^n + ((r-dy)/r)^n = 1`（`n≈2.6`）：曲率从角上平滑衰减到 0，弧线是渐渐变成直线的，没有接点。
-  注意 dx 是「从直边往里缩」的量，必须写成 `r - r*(1-((r-dy)/r)^n)^(1/n)`；写成 `r*(1-(dy/r)^n)^(1/n)` 得到的是以角点为圆心的凹曲线，角会往里塌。
-  也不能按行算「这一行从第几像素开始实心」：曲线顶部几乎是水平的，一行能横跨好几个像素，那样弧线转直线的地方会留下一整行台阶，看起来像断成两截。
-- 字体走候选链，按平台排序：Windows 是 微软雅黑 → MiSans → 鸿蒙黑体 → 思源黑体 / Noto Sans SC；
-  macOS 是 苹方 → MiSans → Noto；Linux 是 Noto Sans CJK / 文泉驿。
-  Windows 上把雅黑放第一位是因为小字号中文只有它带 hinting，MiSans 在这类字重下笔画会发灰。
-  同时把 Tk 的命名字体（TkDefaultFont 等）一起改掉，否则 Entry / Treeview 会和自绘控件不是同一种字。
-- 卡片高度用 `auto_height` 按内容自适应（Canvas 默认请求尺寸是 378×265，不收敛就会撑出一大块空白）。
-- 图标不用 Unicode 符号（Tk 缺字会变豆腐块），但也不用 `create_oval` / `create_line` 直接画：
-  Tk 的矢量图元没有抗锯齿，十几像素下圆的边缘全是台阶。图标改成自己栅格化——把图标描述成
-  「圆环 / 圆点 / 线段 / 方框」几种图元，逐像素按到边界的有符号距离算覆盖率，再贴成一张 PhotoImage（`_icon_photo`，按图标名+尺寸+颜色缓存）。
-- 程序图标是运行时生成的：纯 Python 画 RGBA（连续曲率方底 + 渐变 + 放大镜），自带 PNG 与 ICO 编码器（zlib + 手写 BMP 帧），
-  落地在数据目录。Windows 只挂 `.ico`（任务栏与 Alt+Tab 只认这个）；其他平台用 `iconphoto`。
-  **ICO 帧的像素顺序必须是 BGRA**：写成 RGBA，Windows 读出来红蓝对调，蓝底变橙底。
-  这一条是拿 LoadImage + DrawIconEx 把两种写法各画一遍、采样像素确认的，别按猜的改。
-- 换深浅色：新界面先建在一个**没挂上去的容器**里，建完再一次性替换旧的。
-  如果边拆边建（哪怕拆成六帧），屏幕上会连续闪过几个半成品状态——看着就是「灰影闪几下才切过来」。
-  离屏建完再换，用户只会看到「旧界面 → 新界面」两帧。
-  重建期间 `_ready` 为 False，快捷键与轮询让路；连点第二次直接忽略，不会叠出两套界面。
-- 提示板（tooltip）不是独立窗口，而是主窗口里的一个 Canvas 浮层。无边框窗口的圆角只能靠系统
-  裁轮廓，裁出来是硬边、还会把 1px 描边切掉（正圆弧的裁切线和我们画的超椭圆不是一条线）；
-  浮层没有这个限制，圆角走同一套连续曲率贴图，边缘自带抗锯齿。代价是提示板不能露到窗口外面。
-- 交互细节：按钮按下时内容下沉 2px；分段控件的选中块滑过去而不是瞬移（7 帧约 90ms，只改坐标不重建）；
-  切页时页头标题与副标题从底色淡入（8 帧约 170ms，只改 fg）；
-  结果表跟着鼠标做整行悬停高亮。明暗切换会等滑块滑完再重建界面，否则动画还没播完控件就被销毁了。
-- 改完界面先跑 `dev/` 下的两个回归脚本（`verify_ui.py`、`verify_system_theme.py`），再截图肉眼确认；工具用法写在 `dev/README.md`。
+
+## 换肤：为什么禁止全局 QSS
+
+- `app.setStyleSheet(...)` 会让 Qt 重解析整棵控件树的 CSS，实测 40–85 ms，而且标题栏和内容区会跨帧脱节——用户看到的是「标题栏先变、内容区后变」的半成品。
+- 现在的做法：**静态 QSS 只在启动时设一次**（`build_static_qss()`，只管字体和少量结构），深浅色完全靠 `current_palette()` + 各控件 `paintEvent` 里按全局 `_CURRENT_MODE` O(1) 取色。切模式只 `update()`，整窗同步重绘。
+- `apply_mode` 里**不要**逐控件 `setPalette`——它会触发样式重算。实测改名页换肤中位数因此从 16.87 ms 涨到 32.34 ms。计数标签改用 `ThemedLabel`（paintEvent 懒同步）后回落。
+- 换肤必须紧邻着提交 DWM 标题栏属性和客户区 `repaint()`，才能同帧上屏，零时间差。
+- 落盘用 `QTimer` 单次防抖（`_save_timer`），严禁在点击换肤的那一帧里写磁盘。
+
+## Win11 原生标题栏
+
+- 窗口保留**系统原生标题栏**，不自绘假标题栏。DWM 负责染色：`DWMWA_USE_IMMERSIVE_DARK_MODE`（20，Win11 之前用 19）、`DWMWA_CAPTION_COLOR` 35 / `DWMWA_BORDER_COLOR` 34 / `DWMWA_TEXT_COLOR` 36。
+- 标题栏图标用 `PostMessageW(WM_SETICON)` 异步换，不阻塞点击帧。
+- `winId()` 拿到的就是顶层 HWND（Qt 的 `QMainWindow` 是真窗口），不需要像 Tk 时代那样先 `GetParent`。ctypes 调 `DwmSetWindowAttribute` 仍要显式声明 `argtypes`，否则句柄会被截成 32 位有符号数，大句柄变负数后每个调用都返回 `E_HANDLE` 而静默失败。
+- `showEvent` 里要补一次 `singleShot(60, _sync_native_titlebar)`：窗口没合成之前 DWM 可能「返回成功」却在首帧被重置。
+- Win10 及更早不认 35/36 属性，退回系统默认色，其余不受影响。
+
+## 列表：万级数据必须虚拟化
+
+- 检索结果与改名预览都用 `QAbstractTableModel` + `QStyledItemDelegate`，不建真实控件。万级渲染实测 0.3–0.5 ms（检索）/ 8–13 ms（改名）。
+- `setResizeContentsPrecision(0)` 要设上，否则 Qt 为了算列宽会遍历全表。
+- 勾选状态改动用**单次** `dataChanged`（`refresh_checks()`）覆盖整列，不要逐行 emit——逐行 emit 在万级下会明显掉帧。
+
+## 批量重命名：安全模型
+
+- 就地改名，不移动不复制；默认只改主名、扩展名自动保留；**不提供覆盖同名**。
+- 每一项先 `fsync` 写 JSONL 日志再 `rename`，日志写不进去就整批拒绝执行——宁可不动，也不能动了之后撤不回来。
+- 环互换（2-环 / 3-环）、多步链、仅大小写改名统一走 `.yaokit.<rand>.tmp` 中转（`run_cycle_renames`），靠拓扑排序定顺序。
+- 撤销前比对 mtime，FAT32 的 2 秒粒度用 `MTIME_TOLERANCE_SEC = 2.0` 容差；被外部改过的文件**跳过而不是覆盖**。
+- 日志保留 30 天 / 200 MB（`LOG_MAX_DAYS` / `LOG_MAX_BYTES`），超限自动清理；残留 `.yaokit.*.tmp` 超过 24 小时（`STALE_TMP_AGE_SEC`）按孤儿清理。
+- 勾选与扩展名筛选的纯逻辑单独放 `yaokit/core/rename_select.py`（零 GUI、可属性测试）：扩展名白名单决定「可见集合」，勾选状态按**路径**持久，重新扫描后不丢。
+- 预览显示全量可见项，执行时按勾选取子集**重建计划**再确认——保证冲突判定和磁盘实际状态一致，而不是拿预览时的旧计划去改磁盘。
 
 ## 索引与检索：文件夹也是条目（索引结构 v3）
 
-- 早期 `docs` 表只存文件，`os.walk` 虽然会下到子目录，但只收 `SUPPORTED_EXTS` 里的文件。
-  结果就是：一个「下面全是子文件夹」的目录，索引里一条记录都没有，搜什么都是空的。
-  现在 `docs` 增加 `kind`（file/dir）与 `name`（小写名字）两列，**每个子目录本身也写一行**，
-  没有正文、不写 FTS，只参与名字与路径匹配。根目录不写（它已经由 `folders` 表代表）。
-- 匹配顺序：名字完全相等 → 名字前缀 → 名字包含 → 父级路径包含 → 正文命中。
-  名字命中的分数永远高于正文命中，所以「搜文件夹名」不会被一堆正文里偶然出现的词挤下去。
-  正文也命中的文件会把占位片段换成真正的上下文摘要。
-- 失效清理：扫完一轮会删掉本文件夹下「这次没再见到」的记录。文件被删、改名、目录被搬走之后，
-  结果里不会留着点开报错的僵尸条目。`should_stop` 触发时跳过清理，避免半截扫描误删。
-- 跳过目录的判定收紧了：只跳版本库（`.git`/`.svn`/`.hg`/`.bzr`）、系统回收站、
-  `node_modules`、`__pycache__`、`.venv`/`venv` 这些「重新生成得出来、不是用户资料」的地方，
-  以及所有以点开头的隐藏目录。`dist`/`build`/`env` 不再跳过——它们是普通文件夹名，
-  跳过之后就是「明明在那儿却搜不到」。
-- 结构升级不删 `folders` 表：目录列表是用户一个个点出来的，丢了要重新点回来。
-  只清 `docs`/`fts` 并写一个 `needs_reindex` 标记，界面启动后问一次要不要重建。
+- 早期 `docs` 表只存文件，`os.walk` 虽然会下到子目录，但只收 `SUPPORTED_EXTS` 里的文件。结果就是：一个「下面全是子文件夹」的目录，索引里一条记录都没有，搜什么都是空的。
+  现在 `docs` 增加 `kind`（file/dir）与 `name`（小写名字）两列，**每个子目录本身也写一行**，没有正文、不写 FTS，只参与名字与路径匹配。根目录不写（它已经由 `folders` 表代表）。
+- 匹配顺序：名字完全相等 → 名字前缀 → 名字包含 → 父级路径包含 → 正文命中。名字命中的分数永远高于正文命中，所以「搜文件夹名」不会被一堆正文里偶然出现的词挤下去。正文也命中的文件会把占位片段换成真正的上下文摘要。
+- 失效清理：扫完一轮会删掉本文件夹下「这次没再见到」的记录。文件被删、改名、目录被搬走之后，结果里不会留着点开报错的僵尸条目。`should_stop` 触发时跳过清理，避免半截扫描误删。
+- 跳过目录的判定收紧了：只跳版本库（`.git`/`.svn`/`.hg`/`.bzr`）、系统回收站、`node_modules`、`__pycache__`、`.venv`/`venv` 这些「重新生成得出来、不是用户资料」的地方，以及所有以点开头的隐藏目录。`dist`/`build`/`env` 不再跳过——它们是普通文件夹名，跳过之后就是「明明在那儿却搜不到」。
+- 结构升级不删 `folders` 表：目录列表是用户一个个点出来的，丢了要重新点回来。只清 `docs`/`fts` 并写一个 `needs_reindex` 标记，界面启动后问一次要不要重建。
 
 ## 打包：便携版为什么会「双击没反应」
 
 发布出去的 zip 至少要过四道关，任何一道没过，用户看到的都是沉默失败：
 
-1. **运行库没跟着 exe 走**。PyInstaller 6 把 exe 之外的东西放进 `_internal/`，
-   用户只把 `YaoKit.exe` 拖出来就必然启动失败。现在包里附 `使用说明.txt` 明说这件事。
-2. **数据目录不可写**。绿色版把库写在 `data/`，解压到 Program Files、只读 U 盘、网络盘时
-   建不了 `index.db`，旧版直接抛 `sqlite3.OperationalError` 然后静默退出（窗口程序没有控制台）。
-   现在 `_default_data_dir()` 真的要往目录里写一个探针文件，写不进去就按
-   `data/` → 用户数据目录 → 临时目录 逐级回退。
-3. **启动异常没人看见**。`main()` 整个包了 try/except，异常写 `crash-<时间>.log` 并弹一个
-   说明窗口，至少让用户知道去哪儿找原因。
-4. **PDF 组件在打包版里悄悄失效**。`lib/` 是以 datas 形式塞进包里的，PyInstaller 静态分析
-   看不到 `import pypdf`，于是 pypdf 依赖的标准库 `secrets` 没被收集，运行时
-   `ModuleNotFoundError: No module named 'secrets'`，`HAS_PDF` 变 False，PDF 正文一条都搜不到
-   而界面毫无提示。修法是 spec 的 `pathex` 里加上 `file-search/lib`（让分析器能 import 到），
-   再把 `secrets` 写进 `hiddenimports`。`doctor` 会把这类失败的原始异常一并打出来。
+1. **运行库没跟着 exe 走**。PyInstaller 6 把 exe 之外的东西放进 `_internal/`，用户只把 `YaoKit.exe` 拖出来就必然启动失败。包里附 `使用说明.txt` 明说这件事。
+2. **数据目录不可写**。绿色版把库写在 `data/`，解压到 Program Files、只读 U 盘、网络盘时建不了 `index.db`，旧版直接抛 `sqlite3.OperationalError` 然后静默退出（窗口程序没有控制台）。现在 `_default_data_dir()` 真的要往目录里写一个探针文件，写不进去就按 `data/` → 用户数据目录 → 临时目录逐级回退。
+3. **启动异常没人看见**。`main()` 整个包了 try/except，异常写 `crash-<时间>.log` 并弹一个说明窗口，至少让用户知道去哪儿找原因。
+4. **PDF 组件在打包版里悄悄失效**。`vendor/` 是以 datas 形式塞进包里的，PyInstaller 静态分析看不到 `import pypdf`，于是 pypdf 依赖的标准库 `secrets` 没被收集，运行时 `ModuleNotFoundError: No module named 'secrets'`，`HAS_PDF` 变 False，PDF 正文一条都搜不到而界面毫无提示。修法是 spec 的 `pathex` 里加上 `vendor`（让分析器能 import 到），再把 `secrets` 写进 `hiddenimports`。`doctor` 会把这类失败的原始异常一并打出来。
 
-所以现在不再手工右键压缩：`install/package_portable.py` 会校验组件、内置使用说明与 `诊断.bat`、
-就地跑 `doctor` 与 `selftest`、清掉试跑产生的索引，压完再把成品 zip 解到临时目录复跑一遍。
-`doctor` 的报告会落到 exe 同级或数据目录，窗口程序没有控制台也能留证据。
+所以现在不再手工右键压缩：`install/package_portable.py` 会校验组件（含 Qt 运行库与 `platforms` 插件）、内置使用说明与 `诊断.bat`、就地跑 `doctor` 与 `selftest`、清掉试跑产生的索引，压完再把成品 zip 解到临时目录复跑一遍。`doctor` 的报告会落到 exe 同级或数据目录，窗口程序没有控制台也能留证据。
 
-## CI：作业一直"排队"其实是 runner 标签退役了
+### spec 入口必须是 cli.py，不是 app.py
 
-- 现象：tag 推上去之后，`build-macos` 的作业状态长时间停在 queued，界面只写"排队中"，
-  没有任何报错；大约 24 小时后变成 cancelled。作业详情里 `runner_name` 是空的——
-  说明从来没有机器接过这一单，不是构建慢。
-- 原因：`macos-13` 镜像已于 2025-12-04 退役（GitHub 官方 changelog），`macos-14` 也用不上；
-  用已退役标签的作业不会立刻失败，而是一直等到 24 小时超时被自动取消，
-  看起来就像"卡在队列里排了一天"。
-- 处理：矩阵改成 `macos-latest`（arm64）与 `macos-15-intel`（x64），并用
-  `workflow_dispatch` 在 main 上试跑确认两个作业都能拿到 runner。
-- 另一个坑：下载 Actions artifacts 时接口会 302 到 Azure Blob 的签名地址，
-  跟随时若把 `Authorization` 头一起带过去会得到 401。需要一个重定向处理器把该头摘掉。
+这条值得单独记，因为它失败得**非常安静**：`yaokit/app.py` 只做 `MainWindow()` + `show()`，完全不解析 argv。把它当 PyInstaller 入口打成 windowed exe 之后，`YaoKit.exe doctor`、`YaoKit.exe selftest`、`YaoKit.exe stats` 全都变成「开一个 GUI 窗口然后挂到天荒地老」——实测三个子命令各超时 25 秒，stdout/stderr 全空。后果是绿色包里的 `诊断.bat` 废掉、`package_portable.py` 的试跑校验永远卡在 300 秒超时。
+
+入口换成 `yaokit/cli.py`（它才是分发器：`doctor` / `selftest` / `gui` / `index` / `search` / `stats` / `reset`）之后，同样的三个命令分别 2.7 s / 1.6 s / 0.8 s 正常返回。
+
+## 性能测量：口径比数字重要
+
+- **冷启动和热切换必须分开测**。早期 `test_qt_ui.py` 把冷启动首帧算进门槛，同一份代码首跑 27.62 ms 失败、重跑 11.96 ms 通过——这不是回归，是没预热。改成：切页分冷（< 200 ms 回归上限）/ 热（< 15 ms 守则门槛）两档；万级渲染前先用 64 条预热。
+- **换肤取 6 次中位数**，不用单次。单次测量会被机器调度噪声污染——同一段代码连续跑出 9→44 ms 的递增，复测两次又稳定在 8–15 ms。
+- PyQt5 下冷切页实测 37–102 ms，尝试过隐藏态预热、关闭重绘、离屏 `render()`，**全都无效**；只有真实上屏预热有效，但有闪屏风险。决定不 hack 预热，如实记录在测试注释里。
+
+## CI：作业一直「排队」其实是 runner 标签退役了
+
+- 现象：tag 推上去之后，`build-macos` 的作业状态长时间停在 queued，界面只写「排队中」，没有任何报错；大约 24 小时后变成 cancelled。作业详情里 `runner_name` 是空的——说明从来没有机器接过这一单，不是构建慢。
+- 原因：`macos-13` 镜像已于 2025-12-04 退役（GitHub 官方 changelog），`macos-14` 也用不上；用已退役标签的作业不会立刻失败，而是一直等到 24 小时超时被自动取消，看起来就像「卡在队列里排了一天」。
+- 处理：矩阵改成 `macos-latest`（arm64）与 `macos-15-intel`（x64），并用 `workflow_dispatch` 在 main 上试跑确认两个作业都能拿到 runner。
+- 另一个坑：下载 Actions artifacts 时接口会 302 到 Azure Blob 的签名地址，跟随时若把 `Authorization` 头一起带过去会得到 401。需要一个重定向处理器把该头摘掉。
+- Linux 侧锁 `PySide6==6.4.3` + `PyInstaller==5.13.2`，理由是 Python 3.8 对应的 Qt 6.4 线。**这个配对尚未在真实 runner 上验证过**，属于未验证假设。
 
 ## 图标：SVG 交给浏览器栅格化，运行时按主题重染
 
-- Tk 不认 SVG。`dev/build_icons.py` 用 Edge 无头模式把 `file-search/assets/svg/*.svg`
-  渲染成 96×96 的白色字形 PNG（透明底），存进 `assets/icons/`。比手写路径解析靠谱得多。
-- 运行时 `_asset_icon()` 自己解 PNG（RGBA、非交错），按目标尺寸做面积平均降采样，
-  再用 alpha 和主题色/底色重新合成——所以同一个 PNG 能在浅色、深色、悬停、选中四种状态
-  下都用，不必为每个颜色预渲染一张图。
-- 别名表 `ASSET_ALIASES` 把界面里的图标名映射到资源名；资源缺失时自动退回原来的矢量画法，
-  换图标不需要改控件代码。
-- 自带颜色的图标（系统外观那两张日夜图）走 `tint=False`：只降采样、不改色。
+- `dev/build_icons.py` 用 Edge 无头模式把 `assets/svg/*.svg` 渲染成白色字形 PNG（透明底），存进 `assets/icons/`。比手写路径解析靠谱得多。
+- 运行时 `tinted_pixmap()` 加载白字形 PNG，按目标尺寸缩放，再用 `CompositionMode_SourceIn` 用主题色整体重染——所以同一个 PNG 能在浅色、深色、悬停、选中四种状态下都用，不必为每个颜色预渲染一张图。
+- 别名表把界面里的图标名映射到资源名；资源缺失时返回空 `QPixmap`，控件照常绘制不崩，换图标不需要改控件代码。
+- **ICO 帧的像素顺序必须是 BGRA**：写成 RGBA，Windows 读出来红蓝对调，蓝底变橙底。这一条是拿 LoadImage + DrawIconEx 把两种写法各画一遍、采样像素确认的，别按猜的改。`tests/test_core_properties.py` 里有对应的属性测试。
+- 打包时 `assets/svg/` 严禁进发行包：spec 里有一道过滤，把任何 `.svg` 和路径含 `svg` 段的条目从 `a.datas` 里剔掉。
+
+## 目录职责
+
+`yaokit/core/` 零 GUI 依赖、`yaokit/ui/` 只放框架层、`yaokit/pages/` 一个工具一个文件——这条在 `tests/` 里有架构红线测试用 `ast` 扫导入来守，不靠人自觉。单文件原则上不超过 500–600 行，`rename_widgets.py` 逼近红线时拆出了 `rename_inputs.py`。

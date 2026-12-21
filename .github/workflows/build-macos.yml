@@ -31,13 +31,14 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Verify tkinter available
-        run: python -c "import tkinter; print('Tcl/Tk', tkinter.TkVersion)"
-
       - name: Install build deps
         run: |
           pip install --upgrade pip
-          pip install pyinstaller==6.9.0 pillow
+          # Qt 架构：macOS 走 PySide6（PyQt5 只用于 Win7 32 位 / 麒麟）
+          pip install pyinstaller==6.9.0 pillow PySide6
+
+      - name: Verify Qt binding
+        run: python -c "import PySide6; print('PySide6', PySide6.__version__)"
 
       - name: Generate icns from app.ico
         run: |
@@ -87,6 +88,11 @@ jobs:
             echo "smoke FAILED: process exited early"
             exit 1
           fi
+
+      - name: UI regression (Qt offscreen)
+        run: |
+          # 成品包不带测试依赖，这里用源码 + 同一套 Qt 绑定跑界面回归与性能门槛
+          python tests/test_qt_ui.py
 
       - name: Self-check (doctor)
         run: |

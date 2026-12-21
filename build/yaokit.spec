@@ -10,15 +10,15 @@ from PyInstaller.utils.hooks import collect_submodules
 ROOT = os.path.dirname(SPECPATH)                  # 仓库根目录
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
-SRC = os.path.join(ROOT, 'file-search')
-LIB = os.path.join(SRC, 'lib')
+VENDOR = os.path.join(ROOT, 'vendor')          # 离线纯 Python 依赖（pypdf / olefile / xlrd）
+ASSETS = os.path.join(ROOT, 'assets')
 IS_WIN = sys.platform.startswith('win')
 IS_MAC = sys.platform == 'darwin'
 
 datas = [
-    (LIB, 'lib'),
+    (VENDOR, 'lib'),
     # 只打运行期需要的图标 PNG/ICO，严禁把 assets/svg 源文件塞进发行包
-    (os.path.join(SRC, 'assets', 'icons'), os.path.join('assets', 'icons')),
+    (os.path.join(ASSETS, 'icons'), os.path.join('assets', 'icons')),
 ]
 version_file = os.path.join(ROOT, 'VERSION')
 if os.path.isfile(version_file):
@@ -27,11 +27,16 @@ if os.path.isfile(version_file):
 hiddenimports = ['secrets', 'ipaddress'] + collect_submodules('yaokit')
 
 a = Analysis(
-    [os.path.join(ROOT, 'yaokit', 'app.py')],
-    # pathex 必须包含 ROOT / SRC / LIB：
-    # 离线依赖 lib 里的 pypdf 由 sys.path 动态加载，PyInstaller 静态分析不到；
+    # 入口必须是 cli.py 而不是 app.py：app.py 只做 MainWindow().show()，完全不解析 argv，
+    # 打成 windowed exe 后 `YaoKit.exe doctor` 会直接开一个窗口然后挂到超时，
+    # 绿色包里的 诊断.bat 与 package_portable.py 的试跑校验全部失效。
+    [os.path.join(ROOT, 'yaokit', 'cli.py')],
+    # pathex 必须包含 ROOT / VENDOR：
+    # 离线依赖 vendor 里的 pypdf 由 sys.path 动态加载，PyInstaller 静态分析不到；
     # 少了它，pypdf 依赖的标准库（secrets / ipaddress）会被裁掉导致 PDF 静默失效。
-    pathex=[ROOT, SRC, LIB],
+    # Qt 绑定（PySide6 / PyQt5）由各自官方 hook 收集，源码里是 try/except 双路导入，
+    # 构建环境里装了哪一套就收哪一套。
+    pathex=[ROOT, VENDOR],
     binaries=[],
     datas=datas,
     hiddenimports=hiddenimports,

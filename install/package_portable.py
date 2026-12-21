@@ -104,6 +104,15 @@ def fail(message):
     raise SystemExit(1)
 
 
+def _has_qt_runtime(vendor_dir):
+    """产物里必须带 Qt 运行库与平台插件（PySide6 走 Qt6，PyQt5 走 Qt5）。"""
+    cores = ("Qt6Core.dll", "Qt5Core.dll", "libQt6Core.so*", "libQt5Core.so*",
+             "libQt6Core.dylib", "libQt5Core.dylib")
+    if not any(list(vendor_dir.rglob(pattern)) for pattern in cores):
+        return False
+    return any(p.is_dir() and p.name == "platforms" for p in vendor_dir.rglob("platforms"))
+
+
 def check_dist(dist):
     """产物必须齐全。PyInstaller 6 用 _internal 装运行库，5.x 直接平铺。"""
     dist = Path(dist)
@@ -120,11 +129,9 @@ def check_dist(dist):
     for name in REQUIRED_LIBS:
         if not (lib_dir / name).is_dir():
             fail("lib 下缺少 %s" % name)
-    tcl = vendor_dir / "tcl"
-    tk = vendor_dir / "tk"
-    if not ((vendor_dir / "_tcl_data").is_dir() or (tcl.is_dir() and tk.is_dir())):
-        fail("缺少 Tcl/Tk 运行数据（界面会起不来）")
-    print("  [通过] 产物组件检查：exe、运行库、lib/%s、Tcl/Tk"
+    if not _has_qt_runtime(vendor_dir):
+        fail("缺少 Qt 运行库或 platforms 平台插件（界面会起不来）")
+    print("  [通过] 产物组件检查：exe、运行库、lib/%s、Qt 运行库与平台插件"
           % "/".join(REQUIRED_LIBS))
     return vendor_dir
 

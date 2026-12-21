@@ -4,7 +4,8 @@
 # ============================================================
 
 DIR=$(cd "$(dirname "$0")" && pwd)
-cd "$DIR" || exit 1
+REPO=$(cd "$DIR/.." && pwd)
+cd "$REPO" || exit 1
 
 echo "=========================================="
 echo "   YaoKit  环境体检（Linux）"
@@ -17,7 +18,7 @@ fi
 echo
 
 PY=""
-for candidate in "$DIR/.venv/bin/python3" "$DIR/.venv/bin/python" python3 python; do
+for candidate in "$REPO/.buildenv/bin/python3" "$REPO/.buildenv38/bin/python3" "$REPO/.venv/bin/python3" "$DIR/.venv/bin/python3" python3 python; do
     if command -v "$candidate" >/dev/null 2>&1; then
         PY="$candidate"
         break
@@ -26,8 +27,8 @@ done
 
 if [ -z "$PY" ]; then
     echo "[X] 没有找到 python3"
-    echo "    银河麒麟/UOS/Ubuntu：sudo apt install python3 python3-tk"
-    echo "    中标麒麟（RPM 系）：  sudo yum install python3 python3-tkinter"
+    echo "    银河麒麟/UOS/Ubuntu：sudo apt install python3 python3-pyqt5"
+    echo "    中标麒麟（RPM 系）：  sudo yum install python3 python3-qt5"
     exit 1
 fi
 

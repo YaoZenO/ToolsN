@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""file-search/ftsearch.py — 薄兼容入口（Thin Compatibility Shim）。
+"""scripts/ftsearch.py — 薄兼容入口（Thin Compatibility Shim）。
 
 历史 5,500+ 行 Tkinter 单文件已全面迁移至 yaokit/（Qt 架构 + 纯核心层）。
-本文件仅负责向后兼容旧启动脚本（体检.bat / 体检.sh / 启动检索.sh / 启动检索.vbs）
-以及既有测试（dev/test_search.py），严禁再往此文件堆砌业务或 UI 代码。
+本文件只负责向后兼容旧启动脚本（体检.bat / 体检.sh / 启动检索.sh）与历史调用方，
+把旧名字重新导出到 yaokit 包；严禁再往此文件堆砌业务或 UI 代码。
 """
 import sys
 from pathlib import Path

@@ -22,6 +22,7 @@ _dist/
 _dist_stage/
 _shots/
 _shots_test/
+_shots_tmp/
 dist/
 dist-win7/
 release/

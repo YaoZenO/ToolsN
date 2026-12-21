@@ -27,7 +27,7 @@ def _read_app_version():
         if meipass:
             candidates.append(Path(meipass) / "VERSION")
         candidates.append(Path(sys.executable).resolve().parent / "VERSION")
-    candidates.extend([REPO_ROOT / "VERSION", REPO_ROOT / "file-search" / "VERSION"])
+    candidates.append(REPO_ROOT / "VERSION")
     for path in candidates:
         try:
             text = path.read_text(encoding="utf-8").strip()
@@ -93,15 +93,11 @@ def _default_data_dir():
 
 
 def _vendor_root():
-    """返回离线纯 Python 依赖目录（优先打包态 _MEIPASS/lib，其次 vendor/ 与 file-search/lib）。"""
+    """返回离线纯 Python 依赖目录（优先打包态 _MEIPASS/lib，其次仓库根 vendor/）。"""
     base = getattr(sys, "_MEIPASS", None)
     if base:
         return Path(base) / "lib"
-    for rel in ("vendor", os.path.join("file-search", "lib")):
-        p = REPO_ROOT / rel
-        if p.is_dir():
-            return p
-    return REPO_ROOT / "file-search" / "lib"
+    return REPO_ROOT / "vendor"
 
 
 def _icons_dir():
@@ -109,18 +105,14 @@ def _icons_dir():
     base = getattr(sys, "_MEIPASS", None)
     if base:
         return Path(base) / "assets" / "icons"
-    for rel in (os.path.join("assets", "icons"),
-                os.path.join("file-search", "assets", "icons")):
-        p = REPO_ROOT / rel
-        if p.is_dir():
-            return p
-    return REPO_ROOT / "file-search" / "assets" / "icons"
+    return REPO_ROOT / "assets" / "icons"
 
 
 def _exe_dir():
+    """诊断报告与崩溃日志的落盘目录：打包态在 exe 同级，源码态在仓库根。"""
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
-    return REPO_ROOT / "file-search"
+    return REPO_ROOT
 
 
 DATA_DIR = _default_data_dir()

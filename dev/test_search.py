@@ -24,7 +24,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-sys.path.insert(0, str(ROOT / "file-search"))
+sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT))
 
 # 别让测试碰到真实索引库：导入前把用户数据目录指到临时位置
 _SCRATCH = tempfile.mkdtemp(prefix="ftsearch-test-")

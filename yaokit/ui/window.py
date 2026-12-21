@@ -6,7 +6,7 @@ from yaokit.pages.rename import RenamePage
 from yaokit.pages.search import SearchPage
 from yaokit.pages.settings import SettingsPage
 from yaokit.paths import APP_NAME, ICONS_DIR, IS_WINDOWS, load_settings, save_setting
-from yaokit.ui.qt import ALIGN_CENTER, QtCore, QtGui, QtWidgets
+from yaokit.ui.qt import ALIGN_CENTER, QShortcut, QtCore, QtGui, QtWidgets
 from yaokit.ui.theme import build_static_qss, current_palette, make_font, set_mode
 from yaokit.ui.widgets import (
     NavButton, SegmentedControl, ThemedBox, ThemedLabel,
@@ -169,7 +169,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _bind_shortcuts(self):
         def bind(seq, fn):
-            sc = QtGui.QShortcut(QtGui.QKeySequence(seq), self)
+            sc = QShortcut(QtGui.QKeySequence(seq), self)
             sc.activated.connect(fn)
 
         bind("Ctrl+1", lambda: self.show_page("search"))

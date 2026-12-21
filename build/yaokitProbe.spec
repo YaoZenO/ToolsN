@@ -5,11 +5,12 @@
 import os
 
 ROOT = os.path.dirname(SPECPATH)
-SRC = os.path.join(ROOT, 'file-search')
 
 a = Analysis(
-    [os.path.join(SRC, 'ftsearch.py')],
-    pathex=[SRC],
+    # 与 yaokit.spec 同理：入口用 cli.py，app.py 不解析 argv，
+    # 打成 windowed exe 后带参数运行会直接开窗口挂死。
+    [os.path.join(ROOT, 'yaokit', 'cli.py')],
+    pathex=[ROOT],
     binaries=[],
     datas=[],
     hiddenimports=[],

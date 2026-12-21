@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """把品牌图标 SVG 栅格化成各尺寸 PNG，供窗口图标按当前明暗切换。
 
-Tk 不认 SVG，Windows 的任务栏与标题栏也只认 HICON，所以这里先用 Edge 无头模式
-把 SVG 画成透明底 PNG，运行时按尺寸 1:1 取用，避免缩放把曲线边缘糊掉。
+Windows 的任务栏与标题栏只认 HICON，所以这里先用 Edge 无头模式把 SVG 画成透明底 PNG，
+运行时按尺寸 1:1 取用，避免缩放把曲线边缘糊掉。
 
 用法：python dev/build_app_icons.py
-输出：file-search/assets/icons/appicon-light_<size>.png 与 appicon-dark_<size>.png
+输出：assets/icons/appicon-light_<size>.png 与 appicon-dark_<size>.png
 """
 import struct
 import subprocess
@@ -14,8 +14,8 @@ import zlib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-SRC_DIR = REPO / "file-search" / "assets" / "svg"
-OUT_DIR = REPO / "file-search" / "assets" / "icons"
+SRC_DIR = REPO / "assets" / "svg"
+OUT_DIR = REPO / "assets" / "icons"
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 SIZES = (16, 24, 32, 48, 64, 128, 256)
 
@@ -66,8 +66,8 @@ def main():
 
 
 SIGNATURE_SRC = SRC_DIR / "yaokit-signature.svg"
-# 侧栏里签名按 178 宽显示（设计稿的 max-width），2 倍图存 332 宽，
-# 由 Tk 按 2:1 缩下去，笔锋才不会糊。
+# 侧栏里签名按 168 宽显示（wordmark_pixmap 的 target_width），2 倍图存 332 宽，
+# 由 Qt 按 2:1 缩下去，笔锋才不会糊。
 SIGNATURE_W, SIGNATURE_H = 512, 184
 SIGNATURE_OUT_W = 332
 SIGNATURE_INK = {"light": "#151517", "dark": "#F6F2EA"}
@@ -151,7 +151,7 @@ def build_signature():
     侧栏显示 178 宽时相当于 2:1 降采样，笔画边缘是清楚的。
     """
     import sys
-    sys.path.insert(0, str(REPO / "file-search"))
+    sys.path.insert(0, str(REPO))
     import ftsearch as app
 
     text = SIGNATURE_SRC.read_text(encoding="utf-8")
@@ -215,7 +215,7 @@ def build_exe_icon():
     exe / 安装包用浅色那枚，16px 在深色任务栏上也能看清。
     """
     import sys
-    sys.path.insert(0, str(REPO / "file-search"))
+    sys.path.insert(0, str(REPO))
     import ftsearch as app
     for variant in ("light", "dark"):
         frames = []

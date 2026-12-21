@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
-"""把 assets/svg 下的图标栅格化成 PNG（白色字形 + 透明底），供 Tk 直接贴图。
+"""把 assets/svg 下的图标栅格化成 PNG（白色字形 + 透明底），供运行期着色贴图。
 
-Tk 不认 SVG，浏览器认得。这里用 Edge 的无头模式渲染：同一个 SVG 交给 Chromium 画，
-再截图成 PNG。相比自己解析 path 手画一遍，省事且不失真。
+Qt 侧不直接吃 SVG：运行时按主题色用 CompositionMode_SourceIn 重染，
+所以这里只需要「白色字形 + 透明底」的母图。这里用 Edge 的无头模式渲染：
+同一个 SVG 交给 Chromium 画，再截图成 PNG。相比自己解析 path 手画一遍，省事且不失真。
 
 用法：python dev/build_icons.py
 """
@@ -12,8 +13,8 @@ import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-SVG_DIR = REPO / "file-search" / "assets" / "svg"
-OUT_DIR = REPO / "file-search" / "assets" / "icons"
+SVG_DIR = REPO / "assets" / "svg"
+OUT_DIR = REPO / "assets" / "icons"
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 # 白名单：只栅格化界面单色/小图标，排除品牌标（yaokit-*.svg 由 build_app_icons.py 负责）。
 # 每个图标只出实际用到的精确尺寸 + 96px 母图（兜底降采样），避免膨胀出上百张无用 PNG。

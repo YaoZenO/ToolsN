@@ -32,34 +32,51 @@
 
 【三】把程序放过去
 
-  整个 `file-search` 文件夹一起拷（或直接克隆 YaoKit 仓库），
-  例如放到 D:\YaoKit
+  整个 YaoKit 仓库一起拷（或直接克隆），
+  例如放到 D:\YaoKit。
 
-  不要只拷 ftsearch.py：
-  `lib`（解析库）、`assets`（界面图标）和 `samples`（示例文件）
-  也要一起，否则界面图标或 PDF/Word 解析会缺失。
+  不要只拷某一个文件，下面这些目录都要在：
+    yaokit\          主程序（Qt 架构）
+    vendor\          离线解析库（PDF / Office / WPS）
+    assets\          界面图标
+    scripts\         启动器与兼容入口
+    tests\samples\   示例文件（想试检索时用）
 
 
-【四】装完先跑体检
+【四】装 Qt 界面库
 
-  双击「体检.bat」，它会依次检查
-  找到的是哪个 Python、tkinter 在不在、
-  解析库能不能加载。
+  界面是 Qt 写的，需要其中一套绑定：
+
+    Windows 10 / 11（64 位）：
+      pip install PySide6
+
+    Windows 7（32 位，Python 3.8.10）：
+      pip install "PyQt5==5.15.4"
+
+  装完不需要重启。启动器会自动挑一个
+  带 Qt 的 Python；两套都没装时会直接提示。
+
+
+【五】装完先跑体检
+
+  双击 scripts\体检.bat，它会依次检查
+  找到的是哪个 Python、Qt 能不能加载、
+  解析库能不能加载，并跑一遍界面自检。
 
   看到「一切正常」就可以用了。
 
 
-【五】试用
+【六】试用
 
-  1. 双击「启动检索.vbs」
-  2. 点「添加文件夹」，选「示例文件」
+  1. 双击 scripts\启动检索.vbs
+  2. 点「添加文件夹」，选 tests\samples
   3. 点「更新索引」
   4. 搜「论坛」，能出结果就说明通了
 
   确认没问题，再索引你自己的目录。
 
 
-【六】报错怎么办
+【七】报错怎么办
 
   「不是有效的 Win32 应用程序」
     装错了位数。64 位系统装了 win32
@@ -72,14 +89,17 @@
 
   双击 vbs 没反应
     可能被公司策略禁用了 VBS。
-    改用命令行：python ftsearch.py
+    改用命令行：python scripts\ftsearch.py
 
   「Python 3.8 was not found」
     装 Python 时没勾 Add to PATH。
     重装一次，勾上那个选项。
 
+  提示没有 PySide6 / PyQt5
+    回到【四】装其中一套。
 
-【七】关于权限
+
+【八】关于权限
 
   全部装在用户目录，不需要管理员。
   但有些公司电脑会拦截 exe 安装，

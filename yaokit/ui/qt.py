@@ -6,13 +6,13 @@
 try:
     from PySide6 import QtCore, QtGui, QtWidgets
     from PySide6.QtCore import Signal, Slot, Qt
-    from PySide6.QtGui import QAction
+    from PySide6.QtGui import QAction, QShortcut
     QT_BINDING = "PySide6"
     QT_MAJOR = 6
 except ImportError:
     from PyQt5 import QtCore, QtGui, QtWidgets
     from PyQt5.QtCore import pyqtSignal as Signal, pyqtSlot as Slot, Qt
-    from PyQt5.QtWidgets import QAction
+    from PyQt5.QtWidgets import QAction, QShortcut
     QT_BINDING = "PyQt5"
     QT_MAJOR = 5
 
@@ -60,6 +60,17 @@ DISPLAY_ROLE = _enum(Qt, "ItemDataRole", "DisplayRole")
 USER_ROLE = _enum(Qt, "ItemDataRole", "UserRole")
 TOOLTIP_ROLE = _enum(Qt, "ItemDataRole", "ToolTipRole")
 FOREGROUND_ROLE = _enum(Qt, "ItemDataRole", "ForegroundRole")
+
+
+def _role_offset(base, offset):
+    """Qt6 的角色枚举不支持直接相加，统一转成整数再偏移。"""
+    try:
+        return int(base) + offset
+    except TypeError:
+        return base + offset
+
+
+CHECK_ROLE = _role_offset(USER_ROLE, 1)
 HORIZONTAL = _enum(Qt, "Orientation", "Horizontal")
 CUSTOM_CTX_MENU = _enum(Qt, "ContextMenuPolicy", "CustomContextMenu")
 ELIDE_MIDDLE = _enum(Qt, "TextElideMode", "ElideMiddle")

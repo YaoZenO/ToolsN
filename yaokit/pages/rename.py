@@ -1,28 +1,29 @@
 # -*- coding: utf-8 -*-
-"""批量重命名工具页：左规则右预览（万级虚拟化 QTableView + 后台线程可取消 + 零 QSS 换肤）。"""
+"""批量重命名工具页：左规则右预览（万级虚拟化 QTableView + 勾选筛选 + 后台线程可取消 + 零 QSS 换肤）。"""
 import threading
 
 from yaokit.ui.qt import (
     ALIGN_CENTER, ALIGN_TOP, FRAME_NO_FRAME, NO_EDIT, RESIZE_FIXED,
     RESIZE_STRETCH, SCROLL_OFF, SELECT_ROWS, SINGLE_SELECTION, QtCore,
-    QtGui, QtWidgets, Signal,
+    QtWidgets, Signal,
 )
+from yaokit.ui.rename_batches import pick_batch_for_undo
+from yaokit.ui.rename_rule_card import RuleCard
+from yaokit.ui.rename_select_bar import SelectionBar
+from yaokit.ui.rename_inputs import ThemedToggle, ThinProgressBar
 from yaokit.ui.rename_widgets import (
-    ChoiceButton, FieldInput, RenameCellDelegate, RenamePreviewModel,
-    ThemedHeaderView, ThemedToggle, ThinProgressBar, TokenPill,
+    RenameCellDelegate, RenamePreviewModel, ThemedHeaderView,
 )
-from yaokit.ui.widgets import ActionButton, Card, InfoHint, ThemedBox, ThemedLabel
+from yaokit.ui.widgets import ActionButton, Card, ThemedBox, ThemedLabel
 
 try:
     from yaokit.core.rename import (
-        RenameRule, build_plan, execute_plan, list_batches,
-        scan_directory, undo_batch,
+        build_plan, execute_plan, list_batches, scan_directory, undo_batch,
     )
-    from yaokit.core.rename_platform import (
-        check_protected_dir, supports_creation_time,
-    )
+    from yaokit.core.rename_platform import check_protected_dir
+    from yaokit.core.rename_select import Selection, collect_extensions, ext_label
     _HAS_CORE = True
-except ImportError:
+except ImportError:  # pragma: no cover - 仅在 core 缺失时触发
     _HAS_CORE = False
 
 
@@ -37,28 +38,17 @@ class RenamePage(QtWidgets.QWidget):
     _exec_done = Signal(object)
     _undo_done = Signal(object)
 
-    RULE_TIP = (
-        u"固定执行顺序：模板 → 查找替换 → 大小写 → 非法字符清理 → 冲突校验。"
-        u"默认保留原扩展名，只改主名；不提供覆盖同名，所有改名均可撤销。"
-    )
-
-    CASE_OPTIONS = (
-        ("keep", u"原样"), ("lower", u"全小写"), ("upper", u"全大写"),
-        ("capitalize", u"首字母大写"), ("title", u"词首大写"),
-    )
-    CONFLICT_OPTIONS = (("skip", u"跳过冲突"), ("auto_number", u"自动编号"), ("abort", u"整批中止"))
-    ILLEGAL_OPTIONS = (("block", u"阻止"), ("replace", u"替换为 _"), ("remove", u"删除"))
-
     def __init__(self, store, parent=None):
         super(RenamePage, self).__init__(parent)
         self.store = store
         self._folder = ""
         self._scanned_files = []
         self._plan = None
+        self._ok_items = []
         self._busy = False
         self._cancel_event = threading.Event()
-        self._inputs = []
         self._last_batch = None
+        self.selection = Selection() if _HAS_CORE else None
 
         self._debounce = QtCore.QTimer(self)
         self._debounce.setSingleShot(True)
@@ -77,13 +67,13 @@ class RenamePage(QtWidgets.QWidget):
     def is_busy(self):
         return self._busy
 
+    # ---------- 构建 ----------
     def _build(self):
         root = QtWidgets.QVBoxLayout(self)
         root.setContentsMargins(32, 26, 32, 24)
         root.setSpacing(0)
 
         head = QtWidgets.QHBoxLayout()
-        head.setContentsMargins(0, 0, 0, 0)
         titles = QtWidgets.QVBoxLayout()
         titles.setSpacing(6)
         t = ThemedLabel(u"批量重命名", "PageTitle", self)
@@ -93,9 +83,13 @@ class RenamePage(QtWidgets.QWidget):
         titles.addWidget(sub)
         head.addLayout(titles, 1)
 
+        self.btn_history = ActionButton(u"历史批次", kind="secondary", parent=self)
+        self.btn_history.clicked.connect(self._open_history)
+        head.addWidget(self.btn_history, 0, ALIGN_TOP)
+
         self.btn_undo = ActionButton(u"撤销上一批", kind="secondary", parent=self)
         self.btn_undo.setEnabled(False)
-        self.btn_undo.clicked.connect(self._run_undo)
+        self.btn_undo.clicked.connect(lambda: self._run_undo())
         head.addWidget(self.btn_undo, 0, ALIGN_TOP)
         root.addLayout(head)
         root.addSpacing(18)
@@ -103,131 +97,13 @@ class RenamePage(QtWidgets.QWidget):
         body = QtWidgets.QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(16)
-        body.addWidget(self._build_rule_card())
+        self.rule = RuleCard(self)
+        self.rule.pick_requested.connect(self.choose_folder)
+        self.rule.rule_changed.connect(self._schedule_plan)
+        self.rule.scan_option_changed.connect(self._rescan_if_loaded)
+        body.addWidget(self.rule)
         body.addWidget(self._build_preview_card(), 1)
         root.addLayout(body, 1)
-
-    def _build_rule_card(self):
-        self.rule_card = Card(self)
-        self.rule_card.setFixedWidth(308)
-        lay = QtWidgets.QVBoxLayout(self.rule_card)
-        lay.setContentsMargins(16, 16, 16, 18)
-        lay.setSpacing(0)
-
-        top = QtWidgets.QHBoxLayout()
-        top.setSpacing(4)
-        top.addWidget(ThemedLabel(u"改名规则", "CardTitle", self.rule_card))
-        top.addWidget(InfoHint(self.RULE_TIP, self.rule_card))
-        top.addStretch(1)
-        self.btn_pick = ActionButton(
-            u"选择文件夹", kind="secondary", icon_name="folder", icon_size=14, parent=self.rule_card)
-        self.btn_pick.clicked.connect(self.choose_folder)
-        top.addWidget(self.btn_pick)
-        lay.addLayout(top)
-        lay.addSpacing(10)
-
-        path_box = ThemedBox(kind="path", parent=self.rule_card)
-        pb = QtWidgets.QHBoxLayout(path_box)
-        pb.setContentsMargins(10, 6, 10, 6)
-        self.folder_lbl = ThemedLabel(u"尚未选择文件夹", "TinyMuted", path_box)
-        pb.addWidget(self.folder_lbl, 1)
-        lay.addWidget(path_box)
-        lay.addSpacing(8)
-
-        tog_row = QtWidgets.QHBoxLayout()
-        tog_row.setSpacing(14)
-        self.chk_recursive = ThemedToggle(u"递归子目录", checked=True, parent=self.rule_card)
-        self.chk_hidden = ThemedToggle(u"含隐藏文件", checked=False, parent=self.rule_card)
-        self.chk_recursive.toggled.connect(self._rescan_if_loaded)
-        self.chk_hidden.toggled.connect(self._rescan_if_loaded)
-        tog_row.addWidget(self.chk_recursive)
-        tog_row.addWidget(self.chk_hidden)
-        tog_row.addStretch(1)
-        lay.addLayout(tog_row)
-        lay.addSpacing(12)
-
-        lay.addWidget(ThemedLabel(u"① 命名模板", "SmallMuted", self.rule_card))
-        lay.addSpacing(5)
-        self.inp_template = self._make_input(u"{name}", mono=True)
-        self.inp_template.setText("{name}")
-        lay.addWidget(self.inp_template)
-        lay.addSpacing(6)
-
-        pills = QtWidgets.QHBoxLayout()
-        pills.setSpacing(5)
-        for tok, tip in (
-            ("{name}", u"原文件名（不含扩展名）"),
-            ("{n:3}", u"3位补零序号"),
-            ("{date:%Y%m%d}", u"文件日期"),
-            ("{parent}", u"上级目录名"),
-        ):
-            pill = TokenPill(tok, tip=tip, parent=self.rule_card)
-            pill.clicked.connect(lambda checked=False, tk=tok: self.inp_template.insert_token(tk))
-            pills.addWidget(pill)
-        pills.addStretch(1)
-        lay.addLayout(pills)
-        lay.addSpacing(12)
-
-        lay.addWidget(ThemedLabel(u"② 查找与替换", "SmallMuted", self.rule_card))
-        lay.addSpacing(5)
-        fr_row = QtWidgets.QHBoxLayout()
-        fr_row.setSpacing(6)
-        self.inp_find = self._make_input(u"查找内容")
-        self.inp_replace = self._make_input(u"替换为")
-        fr_row.addWidget(self.inp_find, 1)
-        fr_row.addWidget(self.inp_replace, 1)
-        lay.addLayout(fr_row)
-        lay.addSpacing(6)
-
-        opt_row = QtWidgets.QHBoxLayout()
-        opt_row.setSpacing(14)
-        self.chk_regex = ThemedToggle(u"正则", checked=False, parent=self.rule_card)
-        self.chk_case_sens = ThemedToggle(u"区分大小写", checked=False, parent=self.rule_card)
-        self.chk_regex.toggled.connect(self._schedule_plan)
-        self.chk_case_sens.toggled.connect(self._schedule_plan)
-        opt_row.addWidget(self.chk_regex)
-        opt_row.addWidget(self.chk_case_sens)
-        opt_row.addStretch(1)
-        lay.addLayout(opt_row)
-        lay.addSpacing(12)
-
-        lay.addWidget(ThemedLabel(u"③ 序号（起始 / 步长 / 位数）", "SmallMuted", self.rule_card))
-        lay.addSpacing(5)
-        seq_row = QtWidgets.QHBoxLayout()
-        seq_row.setSpacing(6)
-        self.inp_start = self._make_num_input("1", 0, 999999)
-        self.inp_step = self._make_num_input("1", 1, 9999)
-        self.inp_pad = self._make_num_input("3", 1, 8)
-        seq_row.addWidget(self.inp_start, 1)
-        seq_row.addWidget(self.inp_step, 1)
-        seq_row.addWidget(self.inp_pad, 1)
-        lay.addLayout(seq_row)
-        lay.addSpacing(12)
-
-        grid = QtWidgets.QGridLayout()
-        grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(5)
-        grid.addWidget(ThemedLabel(u"④ 大小写", "SmallMuted", self.rule_card), 0, 0)
-        grid.addWidget(ThemedLabel(u"⑤ 冲突处理", "SmallMuted", self.rule_card), 0, 1)
-        self.sel_case = ChoiceButton(self.CASE_OPTIONS, initial="keep", parent=self.rule_card)
-        self.sel_conflict = ChoiceButton(self.CONFLICT_OPTIONS, initial="skip", parent=self.rule_card)
-        self.sel_case.changed.connect(self._schedule_plan)
-        self.sel_conflict.changed.connect(self._schedule_plan)
-        grid.addWidget(self.sel_case, 1, 0)
-        grid.addWidget(self.sel_conflict, 1, 1)
-        lay.addLayout(grid)
-        lay.addSpacing(10)
-
-        ill_row = QtWidgets.QHBoxLayout()
-        ill_row.setSpacing(8)
-        ill_row.addWidget(ThemedLabel(u"非法字符", "SmallMuted", self.rule_card))
-        self.sel_illegal = ChoiceButton(self.ILLEGAL_OPTIONS, initial="block", parent=self.rule_card)
-        self.sel_illegal.changed.connect(self._schedule_plan)
-        ill_row.addWidget(self.sel_illegal, 1)
-        lay.addLayout(ill_row)
-
-        lay.addStretch(1)
-        return self.rule_card
 
     def _build_preview_card(self):
         self.preview_card = Card(self)
@@ -246,9 +122,20 @@ class RenamePage(QtWidgets.QWidget):
         self.chk_only_issues.toggled.connect(self._on_filter_toggled)
         top.addWidget(self.chk_only_issues)
         lay.addLayout(top)
-        lay.addSpacing(10)
+        lay.addSpacing(6)
+
+        self.select_bar = SelectionBar(self.preview_card)
+        self.select_bar.set_side_padding(15)
+        self.select_bar.select_all.connect(self._on_select_all)
+        self.select_bar.invert.connect(self._on_invert)
+        self.select_bar.clear_all.connect(self._on_clear_all)
+        self.select_bar.ext_filter_changed.connect(self._on_ext_filter)
+        lay.addWidget(self.select_bar)
+        lay.addSpacing(8)
 
         self.model = RenamePreviewModel(self)
+        if self.selection is not None:
+            self.model.set_selection(self.selection)
         self.table_view = QtWidgets.QTableView(self.preview_card)
         self.table_view.setModel(self.model)
         self.table_view.setItemDelegate(RenameCellDelegate(self.table_view))
@@ -260,6 +147,7 @@ class RenamePage(QtWidgets.QWidget):
         self.table_view.setEditTriggers(NO_EDIT)
         self.table_view.setMouseTracking(True)
         self.table_view.setHorizontalScrollBarPolicy(SCROLL_OFF)
+        self.table_view.clicked.connect(self._on_table_clicked)
 
         vh = self.table_view.verticalHeader()
         vh.setVisible(False)
@@ -276,7 +164,7 @@ class RenamePage(QtWidgets.QWidget):
         hh.setSectionResizeMode(1, RESIZE_STRETCH)
         hh.setSectionResizeMode(2, RESIZE_STRETCH)
         hh.setSectionResizeMode(3, RESIZE_STRETCH)
-        self.table_view.setColumnWidth(0, 72)
+        self.table_view.setColumnWidth(0, 108)
 
         self.empty_hint = ThemedLabel(
             u"选择一个文件夹，子目录会一起扫描\n左侧改规则，右侧即时对照原名与新名",
@@ -316,23 +204,10 @@ class RenamePage(QtWidgets.QWidget):
         lay.addWidget(footer)
         return self.preview_card
 
-    def _make_input(self, placeholder, mono=False):
-        w = FieldInput(placeholder=placeholder, height=30, mono=mono, parent=self.rule_card)
-        w.text_changed.connect(self._schedule_plan)
-        self._inputs.append(w)
-        return w
-
-    def _make_num_input(self, default_val, lo, hi):
-        w = FieldInput(placeholder=default_val, height=30, mono=True, parent=self.rule_card)
-        w.edit.setValidator(QtGui.QIntValidator(lo, hi, w.edit))
-        w.setText(default_val)
-        w.text_changed.connect(self._schedule_plan)
-        self._inputs.append(w)
-        return w
-
+    # ---------- 外观与计划 ----------
     def apply_mode(self, mode):
-        for w in self._inputs:
-            w.apply_mode(mode)
+        self.rule.apply_mode(mode)
+        self.select_bar.apply_mode(mode)
 
     def _schedule_plan(self, *_args):
         if self._scanned_files:
@@ -341,32 +216,93 @@ class RenamePage(QtWidgets.QWidget):
     def _on_filter_toggled(self, checked):
         self.model.set_only_issues(checked)
 
-    def _build_rule(self):
-        if not _HAS_CORE:
-            return None
+    def _recompute_plan(self):
+        if not _HAS_CORE or not self._scanned_files:
+            self._plan = None
+            self._ok_items = []
+            self.model.set_items([])
+            self.preview_meta.setText(u"0 项")
+            self.preview_stack.setCurrentIndex(0)
+            self._refresh_selection_ui()
+            return
 
-        def _int_val(field, default):
-            try:
-                return int(field.text().strip())
-            except Exception:
-                return default
+        # 预览要展示筛选内的全部文件（含未勾选），因此先把可见项的 checked 复位，
+        # 真正执行时再按勾选取子集重建计划，保证冲突判定与磁盘状态一致。
+        visible = self.selection.visible_files(self._scanned_files)
+        for sf in visible:
+            sf.checked = True
+        rule = self.rule.build_rule()
+        plan = build_plan(visible, rule) if visible else None
+        self._plan = plan
+        self._ok_items = [it for it in plan.items if it.status == "ok"] if plan else []
+        self.model.set_items(plan.items if plan else [])
+        self.preview_stack.setCurrentIndex(1 if plan and plan.items else 0)
 
-        return RenameRule(
-            template=self.inp_template.text() or "{name}",
-            keep_ext=True,
-            find=self.inp_find.text(),
-            replace=self.inp_replace.text(),
-            use_regex=self.chk_regex.isChecked(),
-            case_sensitive=self.chk_case_sens.isChecked(),
-            case_mode=self.sel_case.value,
-            illegal_policy=self.sel_illegal.value,
-            conflict_policy=self.sel_conflict.value,
-            seq_start=_int_val(self.inp_start, 1),
-            seq_step=max(1, _int_val(self.inp_step, 1)),
-            seq_pad=max(1, _int_val(self.inp_pad, 3)),
-            date_source="ctime" if supports_creation_time() else "mtime",
-        )
+        if plan is None or not plan.items:
+            self.preview_meta.setText(u"0 项")
+            self.summary_lbl.setText(u"当前筛选条件下没有文件")
+        else:
+            s = plan.summary()
+            self.preview_meta.setText(u"%d 项 · %d 目录" % (s["total"], s["dirs"]))
+            if plan.template_error:
+                self.summary_lbl.setText(u"规则错误：%s" % plan.template_error)
+            else:
+                parts = [u"可改 %d" % s["ok"], u"冲突 %d" % s["conflict"],
+                         u"非法 %d" % s["invalid"], u"未变 %d" % s["unchanged"]]
+                if plan.date_fallback_notice:
+                    parts.append(plan.date_fallback_notice)
+                self.summary_lbl.setText(u" · ".join(parts))
+        self._refresh_selection_ui()
 
+    def _checked_ok_count(self):
+        if not self._ok_items or self.selection is None:
+            return 0
+        return sum(1 for it in self._ok_items
+                   if self.selection.is_checked(it.src, it.ext))
+
+    def _refresh_selection_ui(self):
+        if self.selection is not None:
+            self.select_bar.set_counts(self.selection.counts(self._scanned_files))
+        self.model.refresh_checks()
+        self._sync_action_buttons()
+
+    # ---------- 勾选与筛选 ----------
+    def _on_table_clicked(self, index):
+        if index.column() != 0 or self.selection is None:
+            return
+        item = self.model.row_at(index.row())
+        if item is None:
+            return
+        src = getattr(item, "src", "") or (item.get("src", "") if isinstance(item, dict) else "")
+        ext = getattr(item, "ext", "") or (item.get("ext", "") if isinstance(item, dict) else "")
+        self.selection.toggle(src, ext)
+        self._refresh_selection_ui()
+
+    def _on_select_all(self):
+        if self.selection is None or self._busy:
+            return
+        self.selection.set_all(self._scanned_files, True)
+        self._refresh_selection_ui()
+
+    def _on_invert(self):
+        if self.selection is None or self._busy:
+            return
+        self.selection.invert(self._scanned_files)
+        self._refresh_selection_ui()
+
+    def _on_clear_all(self):
+        if self.selection is None or self._busy:
+            return
+        self.selection.set_all(self._scanned_files, False)
+        self._refresh_selection_ui()
+
+    def _on_ext_filter(self, keys):
+        if self.selection is None:
+            return
+        self.selection.set_ext_filter(keys)
+        self._schedule_plan()
+
+    # ---------- 目录与扫描 ----------
     def choose_folder(self):
         if self._busy:
             return
@@ -386,8 +322,7 @@ class RenamePage(QtWidgets.QWidget):
                 if ans != QtWidgets.QMessageBox.Yes:
                     return
         self._folder = folder
-        self.folder_lbl.setText(folder)
-        self.folder_lbl.setToolTip(folder)
+        self.rule.set_folder(folder)
         self._start_scan()
 
     def _rescan_if_loaded(self, *_args):
@@ -396,9 +331,10 @@ class RenamePage(QtWidgets.QWidget):
 
     def _set_busy(self, busy, status_text=None):
         self._busy = bool(busy)
-        for w in (self.btn_pick, self.btn_execute, self.btn_undo,
-                  self.chk_recursive, self.chk_hidden):
-            w.setEnabled(not self._busy)
+        self.rule.set_enabled(not self._busy)
+        self.select_bar.set_enabled(not self._busy)
+        for w in (self.btn_execute, self.btn_undo, self.btn_history):
+            w.setEnabled(not self._busy and _HAS_CORE)
         self.btn_cancel.setVisible(self._busy)
         self.progress_bar.setVisible(self._busy)
         if not self._busy:
@@ -409,9 +345,10 @@ class RenamePage(QtWidgets.QWidget):
         self.busy_changed.emit(self._busy)
 
     def _sync_action_buttons(self):
-        ok_cnt = self._plan.ok_count if self._plan is not None else 0
+        ok_cnt = self._checked_ok_count()
         self.btn_execute.setEnabled((not self._busy) and _HAS_CORE and ok_cnt > 0)
         self.btn_undo.setEnabled((not self._busy) and _HAS_CORE and self._last_batch is not None)
+        self.btn_history.setEnabled((not self._busy) and _HAS_CORE)
 
     def _cancel_task(self):
         self._cancel_event.set()
@@ -423,13 +360,12 @@ class RenamePage(QtWidgets.QWidget):
         self._cancel_event.clear()
         self._set_busy(True, u"正在扫描目录…")
         root_dir = self._folder
-        recursive = self.chk_recursive.isChecked()
-        hidden = self.chk_hidden.isChecked()
+        opts = self.rule.scan_options()
 
         def worker():
             try:
                 files, stats = scan_directory(
-                    root_dir, recursive=recursive, include_hidden=hidden,
+                    root_dir, recursive=opts["recursive"], include_hidden=opts["include_hidden"],
                     on_progress=lambda d, f: self._scan_progress.emit(d, f),
                     cancel_event=self._cancel_event,
                 )
@@ -447,43 +383,32 @@ class RenamePage(QtWidgets.QWidget):
         if err:
             self._scanned_files = []
             self._plan = None
+            self._ok_items = []
             self.model.set_items([])
             self.preview_stack.setCurrentIndex(0)
             self.empty_hint.setText(u"无法读取该文件夹：%s" % err)
             self.summary_lbl.setText(u"扫描失败")
             return
         self._scanned_files = list(files)
+        if self.selection is not None:
+            self.selection.reset()
+            self.select_bar.set_extensions(
+                collect_extensions(self._scanned_files), ext_label)
         self._recompute_plan()
 
-    def _recompute_plan(self):
-        if not _HAS_CORE or not self._scanned_files:
-            self._plan = None
-            self.model.set_items([])
-            self.preview_meta.setText(u"0 项")
-            self.preview_stack.setCurrentIndex(0)
-            self._sync_action_buttons()
-            return
-        rule = self._build_rule()
-        plan = build_plan(self._scanned_files, rule)
-        self._plan = plan
-        self.model.set_items(plan.items)
-        self.preview_stack.setCurrentIndex(1 if plan.items else 0)
-        s = plan.summary()
-        self.preview_meta.setText(u"%d 项 · %d 目录" % (s["total"], s["dirs"]))
-        if plan.template_error:
-            self.summary_lbl.setText(u"规则错误：%s" % plan.template_error)
-        else:
-            parts = [u"可改 %d" % s["ok"], u"冲突 %d" % s["conflict"],
-                     u"非法 %d" % s["invalid"], u"未变 %d" % s["unchanged"]]
-            if plan.date_fallback_notice:
-                parts.append(plan.date_fallback_notice)
-            self.summary_lbl.setText(u" · ".join(parts))
-        self._sync_action_buttons()
-
+    # ---------- 执行 ----------
     def _run_execute(self):
-        if self._busy or not _HAS_CORE or self._plan is None or self._plan.ok_count <= 0:
+        if self._busy or not _HAS_CORE or self.selection is None:
             return
-        s = self._plan.summary()
+        picked = self.selection.apply(self._scanned_files)
+        if not picked:
+            return
+        rule = self.rule.build_rule()
+        plan = build_plan(picked, rule)
+        if plan.ok_count <= 0:
+            self.summary_lbl.setText(u"勾选项中没有可改名的文件")
+            return
+        s = plan.summary()
         if s["ok"] > 100 or s["conflict"] > 0 or s["invalid"] > 0:
             msg = u"即将重命名 %d 个文件（冲突 %d · 非法 %d 将跳过）。\n确认继续执行？" % (
                 s["ok"], s["conflict"], s["invalid"])
@@ -491,7 +416,6 @@ class RenamePage(QtWidgets.QWidget):
                 return
         self._cancel_event.clear()
         self._set_busy(True, u"正在重命名…")
-        plan = self._plan
 
         def worker():
             res = execute_plan(
@@ -522,6 +446,7 @@ class RenamePage(QtWidgets.QWidget):
             if self._folder:
                 self._start_scan()
 
+    # ---------- 撤销 ----------
     def refresh_batches(self):
         self._last_batch = None
         if _HAS_CORE:
@@ -539,22 +464,41 @@ class RenamePage(QtWidgets.QWidget):
             self.btn_undo.setToolTip(u"暂无可撤销的批次")
         self._sync_action_buttons()
 
-    def _run_undo(self):
-        if self._busy or not _HAS_CORE or self._last_batch is None:
+    def _open_history(self):
+        if self._busy or not _HAS_CORE:
             return
-        bid = self._last_batch.batch_id
+        try:
+            batches = list_batches(limit=50)
+        except Exception:
+            batches = []
+        if not batches:
+            QtWidgets.QMessageBox.information(self, u"历史批次", u"还没有任何重命名批次。")
+            return
+        batch_id = pick_batch_for_undo(batches, parent=self)
+        if batch_id:
+            self._run_undo(batch_id)
+
+    def _run_undo(self, batch_id=None):
+        if self._busy or not _HAS_CORE:
+            return
+        if batch_id:
+            target, count = batch_id, None
+        elif self._last_batch is not None:
+            target, count = self._last_batch.batch_id, self._last_batch.ok_count
+        else:
+            return
+        tip = u"%d 项" % count if count is not None else u"该批次"
         ans = QtWidgets.QMessageBox.question(
-            self, u"撤销上一批",
-            u"确定撤销批次 %s（共 %d 项）？" % (bid, self._last_batch.ok_count),
+            self, u"撤销批次", u"确定撤销批次 %s（共 %s）？" % (target, tip),
         )
         if ans != QtWidgets.QMessageBox.Yes:
             return
         self._cancel_event.clear()
-        self._set_busy(True, u"正在撤销上一批…")
+        self._set_busy(True, u"正在撤销批次…")
 
         def worker():
             res = undo_batch(
-                bid, store=self.store,
+                target, store=self.store,
                 on_progress=lambda cur, tot: self._exec_progress.emit(cur, tot),
                 cancel_event=self._cancel_event,
             )

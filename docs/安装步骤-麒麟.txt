@@ -5,39 +5,43 @@
 
 【一】先跑体检
 
-  打开终端，进到本文件夹：
+  打开终端，进到仓库目录：
 
-    cd ~/下载/全文检索
-    sh 体检.sh
+    cd ~/下载/YaoKit
+    sh scripts/体检.sh
 
   它会逐项检查 Python 版本、SQLite
-  全文索引支持、tkinter、解析库、
+  全文索引支持、Qt 界面库、解析库、
   图形会话，缺什么写得明明白白。
 
   看完再决定要不要装东西，
   多数麒麟机器什么都不用装。
 
 
-【二】装 Python（缺了才装）
+【二】装 Python 与 Qt（缺了才装）
 
   银河麒麟 V10 / UOS / Ubuntu：
 
     sudo apt update
-    sudo apt install python3 python3-tk
+    sudo apt install python3 python3-pyqt5
 
   中标麒麟 / NeoKylin（RPM 系）：
 
-    sudo yum install python3 python3-tkinter
+    sudo yum install python3 python3-qt5
 
-  python3-tk 是图形界面库。没有它
-  只能命令行检索，界面打不开。
+  python3-pyqt5 / python3-qt5 是 Qt 界面库。
+  没有它只能命令行检索，界面打不开。
+
+  想用 PySide6 也可以（麒麟 UKUI 本身基于
+  Qt5，PyQt5 更稳）：
+    pip3 install PySide6
 
 
 【三】给启动脚本加执行权限
 
   在终端里执行一次：
 
-    chmod +x 启动检索.sh 体检.sh
+    chmod +x scripts/启动检索.sh scripts/体检.sh
 
   之后双击「启动检索.sh」即可。
 
@@ -49,8 +53,8 @@
 
 【四】试用（和 Windows 一模一样的四步）
 
-  1. 双击「启动检索.sh」
-  2. 「添加文件夹」→ 选「示例文件」
+  1. 双击 scripts/启动检索.sh
+  2. 「添加文件夹」→ 选 tests/samples
   3. 点「更新索引」
   4. 搜「论坛」
 
@@ -61,16 +65,17 @@
 
   命令行照样能用：
 
-    python3 ftsearch.py index ~/资料
-    python3 ftsearch.py search 关键词
-    python3 ftsearch.py stats
+    python3 scripts/ftsearch.py index ~/资料
+    python3 scripts/ftsearch.py search 关键词
+    python3 scripts/ftsearch.py stats
 
 
 【六】报错怎么办
 
-  apt 提示找不到 python3-tk
-    麒麟源里可能叫 python3-tkinter，
-    试：sudo apt install python3-tkinter
+  apt 提示找不到 python3-pyqt5
+    麒麟源里可能叫 python3-qt5 或
+    python3-PyQt5，试：
+    sudo apt install python3-qt5
 
   界面里中文是方块
     缺中文字体：

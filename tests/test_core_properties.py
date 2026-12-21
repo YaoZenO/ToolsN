@@ -144,7 +144,7 @@ def prop_random_mutations_index_consistency():
 # 4. 历史 Bug c6bfaac/0181cf6：离线依赖就绪 + 旧格式样本全部可解析
 def prop_vendored_libs_and_legacy_samples():
     assert HAS_PDF and HAS_OLE and HAS_XLRD, (HAS_PDF, HAS_OLE, HAS_XLRD)
-    samples = REPO / "file-search" / "samples"
+    samples = REPO / "tests" / "samples"
     for name in ("legacy.doc", "legacy.xls", "legacy.ppt", "legacy.wps", "wps2000.wps"):
         p = samples / name
         assert p.is_file(), "缺少样本：%s" % p
@@ -156,8 +156,8 @@ def prop_vendored_libs_and_legacy_samples():
 # 5. 历史 Bug b892470：预生成 ICO 帧数与 BGRA 通道序校验（防红蓝对调）
 def prop_prebuilt_ico_valid_bgra():
     for path in (REPO / "build" / "app.ico",
-                 REPO / "file-search" / "assets" / "icons" / "appicon-light.ico",
-                 REPO / "file-search" / "assets" / "icons" / "appicon-dark.ico"):
+                 REPO / "assets" / "icons" / "appicon-light.ico",
+                 REPO / "assets" / "icons" / "appicon-dark.ico"):
         assert path.is_file(), "缺少预生成 ICO：%s" % path
         blob = path.read_bytes()
         reserved, kind, count = struct.unpack_from("<HHH", blob, 0)

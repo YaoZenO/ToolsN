@@ -1,7 +1,8 @@
 name: screenshots
 
-# 只做一件事：在真实 Linux / macOS 上把界面渲染出来截图，方便核对各平台排版。
+# 只做一件事：在真实 Linux / macOS 上把 Qt 界面渲染出来截图，方便核对各平台排版。
 # 与发版流程完全分开，失败不影响 Release。
+# Qt 架构下不需要 xdotool / Xvfb：`dev/shot_qt.py` 用 QWidget.grab() 离屏出图。
 
 on:
   workflow_dispatch:
@@ -9,62 +10,31 @@ on:
 jobs:
   linux:
     runs-on: ubuntu-22.04
+    container:
+      image: ubuntu:20.04
     steps:
       - uses: actions/checkout@v4
 
       - name: Install deps
         run: |
-          sudo apt-get update
-          sudo apt-get install -y python3-tk xvfb imagemagick xdotool fonts-noto-cjk
+          sed -i 's|http://archive.ubuntu.com|http://azure.archive.ubuntu.com|g; s|http://security.ubuntu.com|http://azure.archive.ubuntu.com|g' /etc/apt/sources.list
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            python3 python3-pip fonts-noto-cjk \
+            libgl1 libegl1 libxkbcommon0 libdbus-1-3 libfontconfig1
+          pip3 install "PySide6==6.4.3"
 
-      - name: Prepare samples
-        run: |
-          python3 - <<'PY'
-          import os
-          base = os.path.expanduser("~/samples")
-          files = {
-              "2026年度规划.md": "本年度重点是把索引服务的覆盖率提上来。\n",
-              "会议纪要-11月.txt": "讨论文档归档流程。\n",
-              "客户资料/2026预算/报价单.txt": "设备采购与差旅费合计。\n",
-              "客户资料/2026预算/往来邮件.md": "关于预算调整的往来邮件。\n",
-              "客户资料/出差/2026/报销单.txt": "交通与住宿，附行程单。\n",
-              "内部制度/合同模板/服务合同.txt": "甲乙双方就文档整理服务达成约定。\n",
-          }
-          for rel, text in files.items():
-              p = os.path.join(base, rel)
-              os.makedirs(os.path.dirname(p), exist_ok=True)
-              open(p, "w", encoding="utf-8").write(text)
-          print("samples ready")
-          PY
-
-      - name: Index samples
-        run: |
-          cd file-search
-          python3 ftsearch.py index ~/samples
-
-      - name: Launch and capture
+      - name: Render screenshots
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: |
           mkdir -p shots
-          export DISPLAY=:99
-          Xvfb :99 -screen 0 1366x900x24 &
-          sleep 3
-          cd file-search
-          python3 ftsearch.py &
-          APP_PID=$!
-          sleep 10
-          # 搜索框启动时就有焦点，直接打字再回车
-          xdotool type --delay 80 "预算"
-          sleep 1
-          xdotool key Return
-          sleep 2
-          import -window root ../shots/linux-search.png
-          echo "captured"
-          kill $APP_PID || true
+          python3 dev/shot_qt.py shots --size 1180x720
 
       - uses: actions/upload-artifact@v4
         with:
           name: shot-linux
-          path: shots/linux-search.png
+          path: shots/*.png
 
   macos:
     runs-on: macos-latest
@@ -75,65 +45,17 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Check tkinter
-        run: python3 -c "import tkinter; print('Tcl/Tk', tkinter.TkVersion)"
-
-      - name: Prepare samples and index
+      - name: Install deps
         run: |
-          python3 - <<'PY'
-          import os
-          base = os.path.expanduser("~/samples")
-          files = {
-              "2026年度规划.md": "本年度重点是把索引服务的覆盖率提上来。\n",
-              "客户资料/2026预算/报价单.txt": "设备采购与差旅费合计。\n",
-              "客户资料/2026预算/往来邮件.md": "关于预算调整的往来邮件。\n",
-              "客户资料/出差/2026/报销单.txt": "交通与住宿，附行程单。\n",
-          }
-          for rel, text in files.items():
-              p = os.path.join(base, rel)
-              os.makedirs(os.path.dirname(p), exist_ok=True)
-              open(p, "w", encoding="utf-8").write(text)
-          PY
-          cd file-search
-          python3 ftsearch.py index ~/samples
+          pip install --upgrade pip
+          pip install PySide6
 
-      # 直接驱动界面再抓屏：用 open 启动 .app 没法输入关键词，
-      # 截出来永远是空态，而这次要看的恰恰是结果表的类型列
-      - name: Capture window
+      - name: Render screenshots
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: |
           mkdir -p shots
-          cd file-search
-          python3 - <<'PY'
-          import subprocess, sys, time
-          sys.path.insert(0, ".")
-          import ftsearch
-          import tkinter as tk
-
-          root = tk.Tk()
-          win = ftsearch.SearchWindow(root)
-          # SearchWindow 自己会把窗口设成 1180x760，这里覆盖成能塞进 1024x768 屏的尺寸
-          root.geometry("1000x700+0+24")
-          root.update()
-          time.sleep(0.6)
-
-          win.placeholder_active = False
-          for entry in (win.hero_entry, win.top_entry):
-              entry.delete(0, "end")
-              entry.configure(fg=ftsearch.Theme.TEXT, insertwidth=2)
-              entry.insert(0, "预算")
-          win._sync_clear_button()
-          win.run_search()
-          root.update()
-          time.sleep(1.2)
-          if win.visible_results:
-              win._select_result(0)
-          for _ in range(40):
-              root.update()
-              time.sleep(0.05)
-          subprocess.run(["screencapture", "-x", "../shots/macos-search.png"], check=False)
-          print("results:", len(win.results))
-          root.destroy()
-          PY
+          python dev/shot_qt.py shots --size 1000x700
 
       - uses: actions/upload-artifact@v4
         with:
