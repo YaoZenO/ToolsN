@@ -78,7 +78,8 @@ jobs:
 
       - name: Smoke test (launch and stay alive)
         run: |
-          ./dist/YaoKit.app/Contents/MacOS/YaoKit &
+          # 失败时必须看得到原因：输出落到日志文件，退出时打印出来。
+          ./dist/YaoKit.app/Contents/MacOS/YaoKit > /tmp/smoke.log 2>&1 &
           APP_PID=$!
           sleep 12
           if kill -0 $APP_PID 2>/dev/null; then
@@ -86,6 +87,8 @@ jobs:
             kill $APP_PID || true
           else
             echo "smoke FAILED: process exited early"
+            echo "--- app output ---"
+            cat /tmp/smoke.log || true
             exit 1
           fi
 
