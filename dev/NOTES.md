@@ -111,7 +111,7 @@
 - 原因：`macos-13` 镜像已于 2025-12-04 退役（GitHub 官方 changelog），`macos-14` 也用不上；用已退役标签的作业不会立刻失败，而是一直等到 24 小时超时被自动取消，看起来就像「卡在队列里排了一天」。
 - 处理：矩阵改成 `macos-latest`（arm64）与 `macos-15-intel`（x64），并用 `workflow_dispatch` 在 main 上试跑确认两个作业都能拿到 runner。
 - 另一个坑：下载 Actions artifacts 时接口会 302 到 Azure Blob 的签名地址，跟随时若把 `Authorization` 头一起带过去会得到 401。需要一个重定向处理器把该头摘掉。
-- Linux 侧锁 `PySide6==6.4.3` + `PyInstaller==5.13.2`，理由是 Python 3.8 对应的 Qt 6.4 线。**这个配对尚未在真实 runner 上验证过**，属于未验证假设。
+- Linux 侧 Qt 绑定的版本锁踩过一次实打实的坑：原先锁 `PySide6==6.4.3`，理由是「Python 3.8 对应 Qt 6.4 线」——**这个假设是错的**。在 v0.2.0 tag 上真实报错 `No matching distribution found for PySide6==6.4.3`。查 PyPI 才发现 6.3~6.5 线**全部跳过了 cp38**，cp38 的 manylinux wheel 只有 6.0~6.2.4 与 6.6.0~6.6.3.1。现在锁 `6.2.4`（`manylinux1_x86_64`，glibc 2.5+，任何 pip 都认；`requires_python >=3.6,<3.11`）。没选 6.6.x 是因为它要求 `manylinux_2_28`（PEP 600），容器自带的 pip 20.0.2 不认这个标签，会判成「无可用版本」——所以步骤里先 `pip3 install --upgrade pip`。**教训：锁第三方版本前先查 PyPI 的 wheel 清单，别按「版本线」推。**
 
 ## 图标：SVG 交给浏览器栅格化，运行时按主题重染
 
