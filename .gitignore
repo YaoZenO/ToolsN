@@ -20,6 +20,7 @@ vm/
 _build/
 _dist/
 _dist2/
+_dist_win7/
 _dist_stage/
 _shots/
 _shots_test/
