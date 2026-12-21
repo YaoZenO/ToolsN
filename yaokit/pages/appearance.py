@@ -6,7 +6,9 @@ from yaokit.core.system_theme import (
     set_system_theme, system_theme_available, system_theme_is_dark,
 )
 from yaokit.paths import IS_MACOS, IS_WINDOWS
-from yaokit.ui.qt import ALIGN_LEFT, ALIGN_TOP, ALIGN_VCENTER, QtCore, QtGui, QtWidgets
+from yaokit.ui.qt import (
+    ALIGN_LEFT, ALIGN_TOP, ALIGN_VCENTER, Signal, QtCore, QtGui, QtWidgets,
+)
 from yaokit.ui.theme import current_palette, make_font
 from yaokit.ui.widgets import ActionButton, Card, SegmentedControl, ThemedLabel
 
@@ -74,6 +76,9 @@ class _MiniPreview(QtWidgets.QWidget):
 class AppearancePage(QtWidgets.QWidget):
     """系统外观页（820px 主栏垂直居中）。"""
 
+    # 系统深浅色切换成功后广播，由主窗口决定是否让本窗口跟着变（联动）
+    system_mode_changed = Signal(str)
+
     def __init__(self, parent=None):
         super(AppearancePage, self).__init__(parent)
         self._busy = False
@@ -121,7 +126,7 @@ class AppearancePage(QtWidgets.QWidget):
         left.addStretch(1)
         lbl = ThemedLabel(u"系统深浅色", "CardTitleLg", self.card)
         self.hint = ThemedLabel(
-            u"只切换 Windows 的全局外观。\nYaoKit 窗口的明暗在左下角切换。", "Muted", self.card)
+            u"切换 Windows 的全局外观，本窗口会一起跟着变。", "Muted", self.card)
         self.seg_system = SegmentedControl(
             (("light", u"浅色"), ("dark", u"深色")),
             initial="light", height=32, padx=14, font_px=11.5, instant=True, parent=self.card,
@@ -182,6 +187,7 @@ class AppearancePage(QtWidgets.QWidget):
         if set_system_theme(dark):
             self.preview.set_dark(dark)
             self.state_label.setText(u"当前：%s" % (u"深色" if dark else u"浅色"))
+            self.system_mode_changed.emit("dark" if dark else "light")
         else:
             self.refresh()
 

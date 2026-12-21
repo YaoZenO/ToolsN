@@ -262,6 +262,13 @@ class SearchPage(QtWidgets.QWidget):
         self.list_view = QtWidgets.QListView(list_wrap)
         self.list_view.setModel(self.model)
         self.list_view.setItemDelegate(ResultRowDelegate(self.list_view))
+        # 万级列表排版优化（实测，见 dev/NOTES.md）：
+        #   什么都不设        → 61.6 ms（Qt 为算滚动条范围逐行回调 Python 委托）
+        #   setUniformItemSizes → 25.1 ms
+        #   再加 setGridSize(0, ROW_H) → 9.0 ms，且抓帧与基线逐像素一致
+        # Batched 布局能到 0.6 ms，但抓帧发现它压根不排版、列表是空的，已否决。
+        self.list_view.setUniformItemSizes(True)
+        self.list_view.setGridSize(QtCore.QSize(0, ResultRowDelegate.ROW_H))
         self.list_view.setHorizontalScrollBarPolicy(SCROLL_OFF)
         self.list_view.setSelectionMode(SINGLE_SELECTION)
         self.list_view.setMouseTracking(True)

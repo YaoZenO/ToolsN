@@ -20,7 +20,11 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def _read_app_version():
-    """从仓库根或打包目录的 VERSION 文件读取版本号，兜底 0.1.1。"""
+    """从仓库根或打包目录的 VERSION 文件读取版本号。
+
+    版本号唯一源是根目录 VERSION（见 AGENTS.md）。读不到时如实报 0.0.0，
+    不再兜底某个具体旧版本号——那会让诊断报告谎报版本。
+    """
     candidates = []
     if getattr(sys, "frozen", False):
         meipass = getattr(sys, "_MEIPASS", None)
@@ -35,7 +39,7 @@ def _read_app_version():
                 return text
         except Exception:
             pass
-    return "0.1.1"
+    return "0.0.0"
 
 
 APP_VERSION = _read_app_version()

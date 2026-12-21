@@ -14,7 +14,8 @@
     #define MyAppVersion Trim(FileRead(VerHandle))
     #expr FileClose(VerHandle)
   #else
-    #define MyAppVersion "0.1.1"
+    ; 读不到 VERSION 就中止编译，绝不用写死的版本号打出一个谎报版本的安装包
+    #error 找不到仓库根 VERSION 文件，请用 /DMyAppVersion=x.y.z 显式传入
   #endif
 #endif
 

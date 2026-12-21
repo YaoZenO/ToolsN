@@ -139,6 +139,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.settings_page.index_cleared.connect(self.search_page.refresh_folders)
         self.rename_page.index_updated.connect(self.search_page.refresh_folders)
         self.rename_page.index_updated.connect(self.settings_page.refresh)
+        # 系统外观页切换成功后，本窗口跟着一起变（联动）；左下角开关仍可单独改本窗口
+        self.appearance_page.system_mode_changed.connect(self.apply_mode)
 
         for key, widget in (("search", self.search_page),
                             ("theme", self.appearance_page),

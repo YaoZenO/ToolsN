@@ -93,10 +93,18 @@ def main():
         print("show_page cold(%-8s): %6.2f ms" % (pg, ms))
     assert max(ms for _, ms in cold_pages) < 200.0, cold_pages
 
-    warm_pages = [(pg, switch(pg)) for pg in ("settings", "theme", "rename", "search", "settings")]
-    for pg, ms in warm_pages:
-        print("show_page warm(%-8s): %6.2f ms" % (pg, ms))
-    assert max(ms for _, ms in warm_pages) < 15.0, warm_pages
+    # 热切换跑 5 轮取中位数卡 ≤ 15 ms 门槛；单次采样同样会被调度噪声放大
+    # （实测出现过 rename 19.09 ms / search 16.00 ms 的孤立值，紧接复测为 4~9 ms）。
+    warm_samples = []
+    for _ in range(5):
+        for pg in ("settings", "theme", "rename", "search"):
+            warm_samples.append(switch(pg))
+    warm_sorted = sorted(warm_samples)
+    warm_median = warm_sorted[len(warm_sorted) // 2]
+    print("show_page warm     : %6.2f ms (max %.2f ms, %d 次)"
+          % (warm_median, warm_sorted[-1], len(warm_samples)))
+    assert warm_median < 15.0, "热切页中位数超标: %.2f ms (要求 < 15ms)" % warm_median
+    assert warm_sorted[-1] < 100.0, "热切页出现异常长尾: %.2f ms" % warm_sorted[-1]
 
     # 4. 浅/深色切换耗时测试（零 QSS 重解析 + 原生 DWM 标题栏同帧同步）
     #    单次耗时会被系统调度噪声放大（同一份代码两次运行可差 3 倍），因此取 6 次热切换的中位数卡门槛。
@@ -116,17 +124,28 @@ def main():
     assert theme_median < 25.0, "热切换中位数超标: %.1f ms (要求 < 25ms)" % theme_median
 
     # 5. 万级结果虚拟化模型渲染耗时测试
+    #    必须让检索页真实可见再计时：页面隐藏时 set_rows 不触发排版，测出来是假的
+    #    （历史上这项「0.3 ms 通过」正是因为热切页循环停在别的页）。
     fake_rows = [
         {"path": "D:\\docs\\file_%05d.txt" % i, "is_dir": False,
          "ext": ".txt", "snippet": u"命中[[预算]]第 %d 行" % i}
         for i in range(10000)
     ]
-    t0 = time.perf_counter()
-    win.search_page.model.set_rows(fake_rows)
+    win.show_page("search")
     app.processEvents()
-    t_10k = (time.perf_counter() - t0) * 1000
-    print("10,000 rows render : %6.2f ms" % t_10k)
-    assert t_10k < 50.0, "万级列表渲染超标: %.1f ms" % t_10k
+    rows_times = []
+    for _ in range(5):
+        win.search_page.model.set_rows(fake_rows[:64])
+        app.processEvents()
+        t0 = time.perf_counter()
+        win.search_page.model.set_rows(fake_rows)
+        app.processEvents()
+        rows_times.append((time.perf_counter() - t0) * 1000)
+    rows_sorted = sorted(rows_times)
+    t_10k = rows_sorted[len(rows_sorted) // 2]
+    print("10,000 rows render : %6.2f ms (max %.2f ms)" % (t_10k, rows_sorted[-1]))
+    assert win.search_page.model.rowCount() == 10000, "万级列表不得截断"
+    assert t_10k < 15.0, "万级列表渲染超标: %.1f ms (要求 < 15ms)" % t_10k
 
     # 6. 批量重命名页万级虚拟化表格渲染与筛选回归（< 15 ms，零截断）
     win.show_page("rename")
@@ -147,15 +166,22 @@ def main():
     ]
     win.rename_page.preview_stack.setCurrentIndex(1)
     app.processEvents()
-    # 预热：先灌一份小数据让模型与单元格委托走完首次布局，再对万级渲染计时，
+    # 预热 + 多次取中位数：先灌一份小数据让模型与单元格委托走完首次布局，再对万级渲染计时，
     # 否则测到的是冷启动开销而不是渲染本身（首帧未预热时实测会翻倍到 27 ms）。
-    win.rename_page.model.set_items(fake_rename[:64])
-    app.processEvents()
-    t0 = time.perf_counter()
-    win.rename_page.model.set_items(fake_rename)
-    app.processEvents()
-    t_rename_10k = (time.perf_counter() - t0) * 1000
-    print("Rename 10k render  : %6.2f ms" % t_rename_10k)
+    # 单次采样会被机器调度噪声污染——同一份代码实测出现过 31.94 ms 的孤立异常值，
+    # 紧接着三次复测为 8.79 / 11.16 / 8.99 ms。口径与换肤一致：取中位数。
+    rename_render_times = []
+    for _ in range(5):
+        win.rename_page.model.set_items(fake_rename[:64])
+        app.processEvents()
+        t0 = time.perf_counter()
+        win.rename_page.model.set_items(fake_rename)
+        app.processEvents()
+        rename_render_times.append((time.perf_counter() - t0) * 1000)
+    rename_render_sorted = sorted(rename_render_times)
+    t_rename_10k = rename_render_sorted[len(rename_render_sorted) // 2]
+    print("Rename 10k render  : %6.2f ms (max %.2f ms)"
+          % (t_rename_10k, rename_render_sorted[-1]))
     assert win.rename_page.model.rowCount() == 10000, "万级预览表不得截断"
     assert t_rename_10k < 15.0, "批量改名万级预览渲染超标: %.2f ms (要求 < 15ms)" % t_rename_10k
 
@@ -254,10 +280,16 @@ def main():
         assert state["dark"] is True and state["writes"] == 1
         assert apage.preview._dark is True, "预览应跟随系统"
         assert u"深色" in apage.state_label.text(), apage.state_label.text()
+        # 联动：切系统深浅色时本窗口必须一起变（旧 Tk 版行为，Qt 版一度丢失）
+        assert win.mode == "dark", "系统切深色后本窗口应联动为深色，实际 %s" % win.mode
+
+        apage._on_pick("light")
+        assert state["writes"] == 2 and state["dark"] is False
+        assert win.mode == "light", "系统切回浅色后本窗口应联动为浅色，实际 %s" % win.mode
 
         apage.set_busy(True)
         apage._on_pick("light")
-        assert state["writes"] == 1, "忙碌态不得写系统设置"
+        assert state["writes"] == 2, "忙碌态不得写系统设置"
         apage.set_busy(False)
 
         ap.system_theme_available = lambda: False
@@ -269,6 +301,7 @@ def main():
         ap.system_theme_available, ap.system_theme_is_dark, ap.set_system_theme = saved
         win.appearance_page.set_busy(False)
         win.appearance_page.refresh()
+        win.apply_mode("light")
 
     # 10. 忙碌态与最小尺寸回归（接管旧 dev/verify_ui.py 的覆盖面）
     assert win.minimumSize().width() >= 1000 and win.minimumSize().height() >= 640, \

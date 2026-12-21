@@ -35,12 +35,15 @@ REQUIRED_LIBS = ("pypdf", "olefile", "xlrd")
 
 
 def _default_version():
+    """版本号唯一源是根目录 VERSION；读不到就直接失败，不猜一个旧版本号。"""
     vf = ROOT / "VERSION"
-    if vf.is_file():
+    try:
         text = vf.read_text(encoding="utf-8").strip()
-        if text:
-            return text
-    return "0.1.1"
+    except OSError as exc:
+        fail("读不到版本号文件 %s：%s" % (vf, exc))
+    if not text:
+        fail("版本号文件为空：%s" % vf)
+    return text
 
 README = u"""YaoKit 便携绿色版 使用说明
 ========================================

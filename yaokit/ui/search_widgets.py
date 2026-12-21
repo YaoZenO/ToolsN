@@ -101,22 +101,29 @@ class FolderRowDelegate(QtWidgets.QStyledItemDelegate):
 class ResultListModel(QtCore.QAbstractListModel):
     """虚拟化检索结果列表模型：万级列表瞬时挂载。"""
 
+    # Qt 在排版时会为每一行回调 rowCount()（万级 = 上万次跨语言调用，约 1 us/行），
+    # 所以这里把两处开销压到最低：默认参数用模块级常量（不每次新建 QModelIndex），
+    # 行数在 set_rows 里算好缓存（不每次 len()）。
+    _INVALID = QtCore.QModelIndex()
+
     def __init__(self, parent=None):
         super(ResultListModel, self).__init__(parent)
         self._rows = []
+        self._count = 0
 
     def set_rows(self, rows):
         self.beginResetModel()
         self._rows = list(rows)
+        self._count = len(self._rows)
         self.endResetModel()
 
     def row_at(self, index):
-        if 0 <= index < len(self._rows):
+        if 0 <= index < self._count:
             return self._rows[index]
         return None
 
-    def rowCount(self, parent=QtCore.QModelIndex()):
-        return len(self._rows)
+    def rowCount(self, parent=_INVALID):
+        return self._count
 
     def data(self, index, role=DISPLAY_ROLE):
         if not index.isValid():
