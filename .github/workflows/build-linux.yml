@@ -51,9 +51,27 @@ jobs:
 
       - name: Build onedir
         run: |
-          python3 -m PyInstaller --noconfirm --clean \
+          # 必须包在 xvfb-run 里：PyInstaller 的 PySide6 hook 会导入 QtCore 并
+          # 实例化 QCoreApplication 才能读到 Qt 库路径（见 PyInstaller 5.13.2
+          # utils/hooks/qt/__init__.py 的 _read_qt_library_info）。没有显示环境时
+          # 导入失败，pyside6_library_info.version 停在初值 None，hook-PySide6.py
+          # 的 `if version is not None` 静默跳过 —— 构建照样成功，但包里没有 Qt，
+          # 成品运行时报「缺少 PySide6/PyQt5」。
+          # 这就是之前 smoke 与 doctor 失败的真正根因（构建成功 ≠ Qt 被打进包）。
+          xvfb-run -a python3 -m PyInstaller --noconfirm --clean \
             --distpath dist --workpath build/pyi \
             build/yaokit.spec
+          # 构建完立刻自证：Qt 到底进包没有。缺了就在这一步报错，
+          # 而不是等到 smoke / doctor 才发现。
+          python3 - <<'PY'
+          import glob, sys
+          libs = glob.glob('dist/YaoKit/**/libQt6Core.so*', recursive=True)
+          print('Qt6Core 库:', libs)
+          if not libs:
+              print('致命：包里没有 libQt6Core.so —— PySide6 hook 被静默跳过了')
+              sys.exit(1)
+          print('Qt 已确认进包')
+          PY
 
       - name: Patch base_library.zip with ipaddress
         run: |

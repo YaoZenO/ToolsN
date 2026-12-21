@@ -9,12 +9,25 @@ try:
     from PySide6.QtGui import QAction, QShortcut
     QT_BINDING = "PySide6"
     QT_MAJOR = 6
-except ImportError:
-    from PyQt5 import QtCore, QtGui, QtWidgets
-    from PyQt5.QtCore import pyqtSignal as Signal, pyqtSlot as Slot, Qt
-    from PyQt5.QtWidgets import QAction, QShortcut
-    QT_BINDING = "PyQt5"
-    QT_MAJOR = 5
+except ImportError as _pyside_err:
+    # 关键：原来这里直接吞掉 PySide6 的失败原因再回退 PyQt5，
+    # 两条路都不通时只报 "No module named 'PyQt5'"——把真正的元凶（PySide6
+    # 为什么挂：没打进包 / 缺系统库 / 版本不兼容）彻底藏住。
+    # CI 上就是靠这条假消息排查了好几轮。现在两条错误都保留。
+    try:
+        from PyQt5 import QtCore, QtGui, QtWidgets
+        from PyQt5.QtCore import pyqtSignal as Signal, pyqtSlot as Slot, Qt
+        from PyQt5.QtWidgets import QAction, QShortcut
+        QT_BINDING = "PyQt5"
+        QT_MAJOR = 5
+    except ImportError as _pyqt_err:
+        raise ImportError(
+            u"PySide6 与 PyQt5 都不可用。\n"
+            u"  PySide6 失败原因：%r\n"
+            u"  PyQt5   失败原因：%r\n"
+            u"两者都缺时无法判断是「没打进包」还是「缺系统运行库」，"
+            u"所以这里把两条原因都保留下来。"
+            % (_pyside_err, _pyqt_err))
 
 
 def _enum(namespace, qt6_group, name):
