@@ -22,7 +22,11 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y \
             python3 python3-pip fonts-noto-cjk \
             libgl1 libegl1 libxkbcommon0 libdbus-1-3 libfontconfig1
-          pip3 install "PySide6==6.4.3"
+          # 与 build-linux 同理：cp38 上没有 6.4.3 的 wheel，锁 6.2.4
+          # （manylinux1_x86_64，requires_python >=3.6,<3.11）。先升 pip，
+          # 否则老 pip 认不出 PEP 600 的 manylinux_2_28 标签。
+          pip3 install --upgrade pip
+          pip3 install "PySide6==6.2.4"
 
       - name: Render screenshots
         env:

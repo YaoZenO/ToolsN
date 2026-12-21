@@ -38,11 +38,16 @@ jobs:
 
       - name: Install PyInstaller and Qt binding
         run: |
-          # Qt 架构：容器是 Ubuntu 20.04（Python 3.8 + glibc 2.31）。
-          # PySide6 从 6.8 起要求 Python 3.9+，且 PyInstaller 5.13.2 的 hook 对应 Qt 6.4 线，
-          # 所以这里锁 6.4.3；麒麟 V10 / UOS 上若装不了 PySide6，
-          # 运行时由 yaokit/ui/qt.py 自动回退 PyQt5。
-          pip3 install pyinstaller==5.13.2 pillow "PySide6==6.4.3"
+          # 容器是 Ubuntu 20.04（Python 3.8 + glibc 2.31）。先升 pip：自带的 20.0.2
+          # 不认 PEP 600 的 manylinux_2_28 标签，会把新 wheel 判成"无可用版本"。
+          pip3 install --upgrade pip
+          # Qt 绑定锁 6.2.4：这是 PySide6 在 cp38 上 manylinux1_x86_64 的最高版本
+          # （glibc 2.5+，任何 pip 都认；requires_python >=3.6,<3.11，Python 3.8 满足）。
+          # 原先锁的 6.4.3 根本没有 cp38 wheel —— PyPI 上 6.3~6.5 线都跳过了 cp38，
+          # 实测报 "No matching distribution found for PySide6==6.4.3"。
+          # 6.6.x 虽有 cp38 wheel 但要求 manylinux_2_28，老 pip 认不出来。
+          # 麒麟 V10 / UOS 上若装不了 PySide6，运行时由 yaokit/ui/qt.py 自动回退 PyQt5。
+          pip3 install pyinstaller==5.13.2 pillow "PySide6==6.2.4"
 
       - name: Build onedir
         run: |
