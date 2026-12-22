@@ -7,7 +7,7 @@
 
   打开终端，进到仓库目录：
 
-    cd ~/下载/YaoKit
+    cd ~/下载/ToolsN
     sh scripts/体检.sh
 
   它会逐项检查 Python 版本、SQLite

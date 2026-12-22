@@ -32,11 +32,11 @@
 
 【三】把程序放过去
 
-  整个 YaoKit 仓库一起拷（或直接克隆），
-  例如放到 D:\YaoKit。
+  整个 ToolsN 仓库一起拷（或直接克隆），
+  例如放到 D:\ToolsN。
 
   不要只拷某一个文件，下面这些目录都要在：
-    yaokit\          主程序（Qt 架构）
+    toolsn\          主程序（Qt 架构）
     vendor\          离线解析库（PDF / Office / WPS）
     assets\          界面图标
     scripts\         启动器与兼容入口

@@ -5,7 +5,7 @@
 ## 平台与语法
 
 - 目标解释器 **Python 3.8.10**：Win7 能装的最后一个大版本，因此代码不能用 3.9+ 语法（海象、`dict |`、`match/case`、内置泛型注解 `list[str]`）。每次提交前过一遍 3.8 `py_compile`。
-- Qt 走双绑定兼容层 `yaokit/ui/qt.py`：PySide6（Win10/11、macOS）优先，ImportError 时回退 PyQt5（Win7 32 位、银河麒麟）。**两者在 Qt5/Qt6 里的类位置不一样**，兼容层必须显式桥接，漏一个就只在其中一套绑定上炸：
+- Qt 走双绑定兼容层 `toolsn/ui/qt.py`：PySide6（Win10/11、macOS）优先，ImportError 时回退 PyQt5（Win7 32 位、银河麒麟）。**两者在 Qt5/Qt6 里的类位置不一样**，兼容层必须显式桥接，漏一个就只在其中一套绑定上炸：
   - `QAction`：Qt5 在 `QtWidgets`，Qt6 在 `QtGui`。
   - `QShortcut`：同上。这条是实测踩出来的——PyQt5 下 `QtGui.QShortcut` 直接 `AttributeError`，主窗口构造失败。
   - `exec()` / `exec_()`：Qt6 才有 `exec`。
@@ -66,10 +66,10 @@
 
 - 就地改名，不移动不复制；默认只改主名、扩展名自动保留；**不提供覆盖同名**。
 - 每一项先 `fsync` 写 JSONL 日志再 `rename`，日志写不进去就整批拒绝执行——宁可不动，也不能动了之后撤不回来。
-- 环互换（2-环 / 3-环）、多步链、仅大小写改名统一走 `.yaokit.<rand>.tmp` 中转（`run_cycle_renames`），靠拓扑排序定顺序。
+- 环互换（2-环 / 3-环）、多步链、仅大小写改名统一走 `.toolsn.<rand>.tmp` 中转（`run_cycle_renames`），靠拓扑排序定顺序。
 - 撤销前比对 mtime，FAT32 的 2 秒粒度用 `MTIME_TOLERANCE_SEC = 2.0` 容差；被外部改过的文件**跳过而不是覆盖**。
-- 日志保留 30 天 / 200 MB（`LOG_MAX_DAYS` / `LOG_MAX_BYTES`），超限自动清理；残留 `.yaokit.*.tmp` 超过 24 小时（`STALE_TMP_AGE_SEC`）按孤儿清理。
-- 勾选与扩展名筛选的纯逻辑单独放 `yaokit/core/rename_select.py`（零 GUI、可属性测试）：扩展名白名单决定「可见集合」，勾选状态按**路径**持久，重新扫描后不丢。
+- 日志保留 30 天 / 200 MB（`LOG_MAX_DAYS` / `LOG_MAX_BYTES`），超限自动清理；残留 `.toolsn.*.tmp` 超过 24 小时（`STALE_TMP_AGE_SEC`）按孤儿清理。
+- 勾选与扩展名筛选的纯逻辑单独放 `toolsn/core/rename_select.py`（零 GUI、可属性测试）：扩展名白名单决定「可见集合」，勾选状态按**路径**持久，重新扫描后不丢。
 - 预览显示全量可见项，执行时按勾选取子集**重建计划**再确认——保证冲突判定和磁盘实际状态一致，而不是拿预览时的旧计划去改磁盘。
 
 ## 索引与检索：文件夹也是条目（索引结构 v3）
@@ -85,7 +85,7 @@
 
 发布出去的 zip 至少要过四道关，任何一道没过，用户看到的都是沉默失败：
 
-1. **运行库没跟着 exe 走**。PyInstaller 6 把 exe 之外的东西放进 `_internal/`，用户只把 `YaoKit.exe` 拖出来就必然启动失败。包里附 `使用说明.txt` 明说这件事。
+1. **运行库没跟着 exe 走**。PyInstaller 6 把 exe 之外的东西放进 `_internal/`，用户只把 `ToolsN.exe` 拖出来就必然启动失败。包里附 `使用说明.txt` 明说这件事。
 2. **数据目录不可写**。绿色版把库写在 `data/`，解压到 Program Files、只读 U 盘、网络盘时建不了 `index.db`，旧版直接抛 `sqlite3.OperationalError` 然后静默退出（窗口程序没有控制台）。现在 `_default_data_dir()` 真的要往目录里写一个探针文件，写不进去就按 `data/` → 用户数据目录 → 临时目录逐级回退。
 3. **启动异常没人看见**。`main()` 整个包了 try/except，异常写 `crash-<时间>.log` 并弹一个说明窗口，至少让用户知道去哪儿找原因。
 4. **PDF 组件在打包版里悄悄失效**。`vendor/` 是以 datas 形式塞进包里的，PyInstaller 静态分析看不到 `import pypdf`，于是 pypdf 依赖的标准库 `secrets` 没被收集，运行时 `ModuleNotFoundError: No module named 'secrets'`，`HAS_PDF` 变 False，PDF 正文一条都搜不到而界面毫无提示。修法是 spec 的 `pathex` 里加上 `vendor`（让分析器能 import 到），再把 `secrets` 写进 `hiddenimports`。`doctor` 会把这类失败的原始异常一并打出来。
@@ -94,9 +94,9 @@
 
 ### spec 入口必须是 cli.py，不是 app.py
 
-这条值得单独记，因为它失败得**非常安静**：`yaokit/app.py` 只做 `MainWindow()` + `show()`，完全不解析 argv。把它当 PyInstaller 入口打成 windowed exe 之后，`YaoKit.exe doctor`、`YaoKit.exe selftest`、`YaoKit.exe stats` 全都变成「开一个 GUI 窗口然后挂到天荒地老」——实测三个子命令各超时 25 秒，stdout/stderr 全空。后果是绿色包里的 `诊断.bat` 废掉、`package_portable.py` 的试跑校验永远卡在 300 秒超时。
+这条值得单独记，因为它失败得**非常安静**：`toolsn/app.py` 只做 `MainWindow()` + `show()`，完全不解析 argv。把它当 PyInstaller 入口打成 windowed exe 之后，`ToolsN.exe doctor`、`ToolsN.exe selftest`、`ToolsN.exe stats` 全都变成「开一个 GUI 窗口然后挂到天荒地老」——实测三个子命令各超时 25 秒，stdout/stderr 全空。后果是绿色包里的 `诊断.bat` 废掉、`package_portable.py` 的试跑校验永远卡在 300 秒超时。
 
-入口换成 `yaokit/cli.py`（它才是分发器：`doctor` / `selftest` / `gui` / `index` / `search` / `stats` / `reset`）之后，同样的三个命令分别 2.7 s / 1.6 s / 0.8 s 正常返回。
+入口换成 `toolsn/cli.py`（它才是分发器：`doctor` / `selftest` / `gui` / `index` / `search` / `stats` / `reset`）之后，同样的三个命令分别 2.7 s / 1.6 s / 0.8 s 正常返回。
 
 ## 性能测量：口径比数字重要
 
@@ -123,4 +123,4 @@
 
 ## 目录职责
 
-`yaokit/core/` 零 GUI 依赖、`yaokit/ui/` 只放框架层、`yaokit/pages/` 一个工具一个文件——这条在 `tests/` 里有架构红线测试用 `ast` 扫导入来守，不靠人自觉。单文件原则上不超过 500–600 行，`rename_widgets.py` 逼近红线时拆出了 `rename_inputs.py`。
+`toolsn/core/` 零 GUI 依赖、`toolsn/ui/` 只放框架层、`toolsn/pages/` 一个工具一个文件——这条在 `tests/` 里有架构红线测试用 `ast` 扫导入来守，不靠人自觉。单文件原则上不超过 500–600 行，`rename_widgets.py` 逼近红线时拆出了 `rename_inputs.py`。

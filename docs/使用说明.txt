@@ -1,5 +1,5 @@
 ﻿========================================
-        YaoKit · 使用说明
+        ToolsN · 使用说明
   全文检索 / 系统深浅色 / 批量改名
 ========================================
 
@@ -74,9 +74,9 @@
 【六】索引库在哪
 
   Windows：
-    %LOCALAPPDATA%\YaoKit\index.db
+    %LOCALAPPDATA%\ToolsN\index.db
   麒麟：
-    ~/.local/share/YaoKit/index.db
+    ~/.local/share/ToolsN/index.db
   便携版：优先用程序目录下的 data\
 
   标题下方显示索引规模（篇数、文件夹数、

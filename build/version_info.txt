@@ -14,12 +14,12 @@ VSVersionInfo(
       StringTable(
         u'080404b0',
         [StringStruct(u'CompanyName', u''),
-         StringStruct(u'FileDescription', u'YaoKit - 本地工具箱（检索 / 外观 / 批量改名）'),
+         StringStruct(u'FileDescription', u'ToolsN - 本地工具箱（检索 / 外观 / 批量改名）'),
          StringStruct(u'FileVersion', u'0.2.0'),
-         StringStruct(u'InternalName', u'YaoKit'),
+         StringStruct(u'InternalName', u'ToolsN'),
          StringStruct(u'LegalCopyright', u''),
-         StringStruct(u'OriginalFilename', u'YaoKit.exe'),
-         StringStruct(u'ProductName', u'YaoKit'),
+         StringStruct(u'OriginalFilename', u'ToolsN.exe'),
+         StringStruct(u'ProductName', u'ToolsN'),
          StringStruct(u'ProductVersion', u'0.2.0')])
     ]),
     VarFileInfo([VarStruct(u'Translation', [2052, 1200])])

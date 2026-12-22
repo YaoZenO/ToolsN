@@ -1,6 +1,6 @@
 #!/bin/sh
 # ============================================================
-#  YaoKit —— Linux 环境体检（薄封装，直接调用 ftsearch.py doctor / selftest）
+#  ToolsN —— Linux 环境体检（薄封装，直接调用 ftsearch.py doctor / selftest）
 # ============================================================
 
 DIR=$(cd "$(dirname "$0")" && pwd)
@@ -8,7 +8,7 @@ REPO=$(cd "$DIR/.." && pwd)
 cd "$REPO" || exit 1
 
 echo "=========================================="
-echo "   YaoKit  环境体检（Linux）"
+echo "   ToolsN  环境体检（Linux）"
 echo "=========================================="
 echo "程序目录：$DIR"
 echo "系统：$(uname -srm)"

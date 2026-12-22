@@ -1,10 +1,16 @@
-# YaoKit
+# ToolsN
 
 一个纯本地运行、不联网、免安装依赖的桌面工具箱。左侧导航在几个工具之间切换，新工具加一页即可。
 
 当前内置四个页面：**本地全文检索**、**系统外观**、**设置**、**批量改名**。
 
-这个名字换过两次：`FileSearch` → `yytools` → `YaoKit`。旧名字只留在历史提交和 v0.1.1 的发行包里，程序本身、安装目录、索引库路径都已统一为 `YaoKit`。
+这个名字换过三次：`FileSearch` → `yytools` → `YaoKit` → `ToolsN`。源码、安装目录、索引库路径、打包与 CI 配置都已统一为 `ToolsN`；**已发布的发行包（v0.1.0 / v0.1.1 / v0.2.0）里的可执行文件与压缩包文件名仍是旧名**，要拿到 `ToolsN.exe` 需要按本文「开发」一节重新打包。
+
+改名做了三处向后兼容，老用户升级不会丢东西：
+
+- **数据目录**：旧的 `%LOCALAPPDATA%\YaoKit`（以及更早的 `yytools` / `FileSearch`）在首次启动时自动改名为 `ToolsN`，索引库与设置原样保留。
+- **环境变量**：`TOOLSN_DATA_DIR` 优先，仍认旧的 `YAOKIT_DATA_DIR`。
+- **临时文件**：批量改名用的两阶段中转临时名前缀改为 `.toolsn.`，扫描与清理同时认旧的 `.yaokit.`，上一版崩溃留下的孤儿文件不会被当成你的资料。
 
 ![本地全文检索](docs/screenshots/search-light.png)
 
@@ -28,15 +34,17 @@
 
 | 平台 | 解释器与 Qt 绑定 | 验证状态 |
 | --- | --- | --- |
-| Windows 10 / 11 64 位 | Python 3.11 / 3.12 + PySide6 | 本机已验证：PySide6 6.12.1 + Python 3.12.14 跑通全部测试与打包往返 |
-| Windows 7 SP1 32 位 | Python 3.8.10 + PyQt5 5.15.4 | 本机已验证：PyQt5 5.15.4 + Python 3.8.10 跑通全部测试；**未在 Win7 真机验证** |
-| 银河麒麟 V10 / UOS / Ubuntu 20.04+ | Python 3.8+ + PyQt5 或 PySide6 | CI 在 Ubuntu 20.04 容器构建并冒烟启动；**麒麟实机未验证** |
-| macOS 10.14+（Intel & Apple Silicon） | Python 3.8+ + PySide6 | CI 构建并冒烟启动；**未在实机深度验证** |
+| Windows 10 / 11 64 位 | Python 3.11 / 3.12 + PySide6 | 本机已验证：PySide6 6.12.1 + Python 3.12.14 跑通全部测试；绿色包已构建并解压复跑通过 |
+| Windows 7 SP1 32 位 | Python 3.8.10 + PyQt5 5.15.4 | 本机已验证：PyQt5 5.15.4 + Python 3.8.10 跑通全部测试；Win7 包已构建并做过静态 PE 依赖分析（`缺 DLL` 这一主要死因已排除）；**未在 Win7 真机运行验证** |
+| 银河麒麟 V10 / UOS / Ubuntu 20.04+ | Python 3.8+ + PyQt5 或 PySide6 | `build-linux.yml` 工作流已配置（Ubuntu 20.04 容器构建 + xvfb 冒烟 + doctor 校验）；**该工作流尚未在真实 GitHub runner 上跑通，麒麟实机未验证** |
+| macOS 10.14+（Intel & Apple Silicon） | Python 3.8+ + PySide6 | `build-macos.yml` 工作流已配置（构建 .app + 冒烟 + doctor + DMG）；**该工作流尚未在真实 GitHub runner 上跑通，未在实机深度验证** |
+
+> 关于 Win7 的静态验证边界：解析 exe 与 47 个顶层 DLL、37 个 Qt 二进制的导入表后确认全部依赖都在 Win7 + 垫片范围内，唯一需要的 `api-ms-win-core-synch-l1-2-0.dll` 已由垫片提供且 `Sleep` 已导出。**静态分析无法证明运行时行为**——`Qt5Gui.dll` 依赖 `d3d11.dll` / `dxgi.dll`，Win7 上 Qt5 会回退软件渲染或 ANGLE/D3D9，这条只有真 Win7 能验，目前搁置。
 
 三条硬约束贯穿全仓库（见 [AGENTS.md](AGENTS.md)）：
 
 1. 所有代码必须兼容 **Python 3.8.10** 语法（Win7 能装的最后一个大版本）。
-2. `yaokit/core/` 是纯业务层，**严禁导入任何 GUI 库**。
+2. `toolsn/core/` 是纯业务层，**严禁导入任何 GUI 库**。
 3. 界面改动必须实机抓帧验收，性能宣称必须附实测数字。
 
 检索范围：文件名、文件夹名、文件正文三处同时匹配。选中目录后递归遍历所有层级子目录，子文件夹本身也会进索引——只放了子文件夹、没有可读文档的目录，同样能按文件夹名搜到。
@@ -47,12 +55,14 @@
 
 **方式一：下载发行版**
 
-到 [Releases](https://github.com/YaoZenO/YaoKit/releases/latest) 下载。发行版已内置运行环境，不需要另装 Python。
+到 [Releases](https://github.com/YaoZenO/ToolsN/releases/latest) 下载。发行版已内置运行环境，不需要另装 Python。
+
+注意：改名发生在 v0.2.0 发布之后，**现有发行包里的可执行文件仍叫 `YaoKit.exe` / `WindowsTools.exe`**，压缩包文件名也带旧名。功能上与当前源码一致，只是名字没跟上；要 `ToolsN.exe` 请从源码构建。
 
 **方式二：从源码运行**
 
 ```
-git clone https://github.com/YaoZenO/YaoKit.git
+git clone https://github.com/YaoZenO/ToolsN.git
 ```
 
 需要 Python 3.8 及以上，另装一套 Qt 绑定：
@@ -69,10 +79,10 @@ git clone https://github.com/YaoZenO/YaoKit.git
 
 | 页面 | 用途 | 快捷键 | 实现 |
 | --- | --- | --- | --- |
-| 文件检索 | 按文件名、文件夹名、正文检索（Word / Excel / PPT / PDF / WPS / 纯文本），递归所有子目录 | `Ctrl+1` | `yaokit/pages/search.py` |
-| 系统外观 | 切换 Windows / macOS 全局深浅色，带实时迷你预览 | `Ctrl+2` | `yaokit/pages/appearance.py` |
-| 设置 | 索引库位置、占用、打开所在文件夹、清空索引 | `Ctrl+3` | `yaokit/pages/settings.py` |
-| 批量改名 | 预览后批量重命名，每批落盘可撤销 | `Ctrl+4` | `yaokit/pages/rename.py` |
+| 文件检索 | 按文件名、文件夹名、正文检索（Word / Excel / PPT / PDF / WPS / 纯文本），递归所有子目录 | `Ctrl+1` | `toolsn/pages/search.py` |
+| 系统外观 | 切换 Windows / macOS 全局深浅色，带实时迷你预览 | `Ctrl+2` | `toolsn/pages/appearance.py` |
+| 设置 | 索引库位置、占用、打开所在文件夹、清空索引 | `Ctrl+3` | `toolsn/pages/settings.py` |
+| 批量改名 | 预览后批量重命名，每批落盘可撤销 | `Ctrl+4` | `toolsn/pages/rename.py` |
 
 `Ctrl+F` 回到检索框，`F5` 更新索引，`Esc` 清空搜索。
 
@@ -100,7 +110,7 @@ python scripts/ftsearch.py selftest       界面自检，不显示窗口
 
 不带参数直接运行等于打开图形界面。
 
-索引库位置：便携版在同目录 `data\`，源码运行在 Windows `%LOCALAPPDATA%\YaoKit\index.db`、Linux `~/.local/share/YaoKit/index.db`。
+索引库位置：便携版在同目录 `data\`，源码运行在 Windows `%LOCALAPPDATA%\ToolsN\index.db`、Linux `~/.local/share/ToolsN/index.db`。从旧版本升级时，旧名字的数据目录会被自动改名到 `ToolsN`，不需要手动搬。
 
 遇到问题可运行环境自检：`scripts\体检.bat`（Linux 用 `体检.sh`），或 `python scripts/ftsearch.py doctor`。
 
@@ -135,8 +145,8 @@ powershell -File scripts\theme-switcher\ThemeSwitch.ps1 -Mode light|dark|status
 ## 目录结构
 
 ```
-YaoKit/
-├─ yaokit/                   主程序包
+ToolsN/
+├─ toolsn/                   主程序包
 │  ├─ app.py                 Qt 图形界面入口
 │  ├─ cli.py                 命令行入口（index / search / stats / reset / doctor / selftest）
 │  ├─ paths.py               路径、版本号、数据目录探测、离线依赖定位
@@ -192,14 +202,14 @@ python dev/test_search.py                 # 索引与检索场景回归
 **打 Windows 发行版**：
 
 ```
-.buildenv/Scripts/python.exe -m PyInstaller --noconfirm --distpath dist --workpath build/pyi build/yaokit.spec
-.buildenv38/Scripts/python.exe -m PyInstaller --noconfirm --distpath dist-win7 --workpath build/pyi38 build/yaokit.spec
-python install/package_portable.py --dist dist/YaoKit --variant win10-11
-python install/package_portable.py --dist dist-win7/YaoKit --variant win7
-tools/innosetup/ISCC.exe install/yaokit.iss
+.buildenv/Scripts/python.exe -m PyInstaller --noconfirm --distpath dist --workpath build/pyi build/toolsn.spec
+.buildenv38/Scripts/python.exe -m PyInstaller --noconfirm --distpath dist-win7 --workpath build/pyi38 build/toolsn.spec
+python install/package_portable.py --dist dist/ToolsN --variant win10-11
+python install/package_portable.py --dist dist-win7/ToolsN --variant win7
+tools/innosetup/ISCC.exe install/toolsn.iss
 ```
 
-spec 的入口是 `yaokit/cli.py` 而不是 `yaokit/app.py`：`app.py` 只做 `MainWindow().show()`、不解析 argv，打成 windowed exe 后 `YaoKit.exe doctor` 会直接开一个窗口挂到超时，绿色包里的 `诊断.bat` 与打包自检全部失效。
+spec 的入口是 `toolsn/cli.py` 而不是 `toolsn/app.py`：`app.py` 只做 `MainWindow().show()`、不解析 argv，打成 windowed exe 后 `ToolsN.exe doctor` 会直接开一个窗口挂到超时，绿色包里的 `诊断.bat` 与打包自检全部失效。
 
 `package_portable.py` 会校验组件（含 Qt 运行库与 `platforms` 插件）、内置使用说明与诊断脚本、跑一遍 `doctor` 与 `selftest`，再把成品 zip 解到临时目录复跑一次；任何一步不过就中止，不会留下半成品包。
 

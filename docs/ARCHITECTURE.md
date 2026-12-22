@@ -1,6 +1,6 @@
-# YaoKit 架构决策记录（ADR）
+# ToolsN 架构决策记录（ADR）
 
-> 记录 YaoKit 的关键架构选型与「为什么这么选」，避免后续开发者或 Agent 在不了解历史踩坑的情况下误改核心约束。
+> 记录 ToolsN 的关键架构选型与「为什么这么选」，避免后续开发者或 Agent 在不了解历史踩坑的情况下误改核心约束。
 
 ## ADR-001：为什么必须锁定 Python 3.8.10 语法基线
 - **背景**：Windows 7 SP1 32 位是刚需目标平台，而 Python 3.8.10 是官方支持 Windows 7 的最后一个版本。
@@ -13,12 +13,12 @@
 ## ADR-003：为什么 UI 层从 Tkinter 迁移到 Qt（PyQt5 / PySide6 兼容层）
 - **背景**：Tkinter 在 Windows 上是无 GPU 加速、无跨子窗口双缓冲的 GDI 软渲染模型。实现现代圆角卡片/阴影/深浅色切换时，被迫手写 3,500+ 行 CPU 逐像素位图与自绘控件，仍无法消除换主题卡顿（~500 ms）以及系统 DWM 标题栏与内容区变色不同步的问题。
 - **决策**：
-  - 保留 100% Python 核心业务（`yaokit/core/`）；
-  - UI 层统一迁移到 Qt，通过 `yaokit/ui/qt.py` 桥接 **PyQt5 5.15（Win7 32 位 / 银河麒麟 V10）** 与 **PySide6（Win10/11 64 位 / macOS arm64 & x64）**；
+  - 保留 100% Python 核心业务（`toolsn/core/`）；
+  - UI 层统一迁移到 Qt，通过 `toolsn/ui/qt.py` 桥接 **PyQt5 5.15（Win7 32 位 / 银河麒麟 V10）** 与 **PySide6（Win10/11 64 位 / macOS arm64 & x64）**；
   - 采用自绘无边框标题栏，确保标题栏与内容区 100% 同帧换色；
   - 许可证完全兼容（本项目与 PyQt5 均为 GPL-3.0）。
 
-## ADR-004：为什么 `yaokit/core/` 严禁导入 GUI 库
+## ADR-004：为什么 `toolsn/core/` 严禁导入 GUI 库
 - **决策**：`core/` 必须可独立运行于无头服务器、CLI、自动化属性测试与任意 UI 壳之上，彻底杜绝业务逻辑与界面控件耦合。
 
 ## ADR-005：为什么批量重命名撤销日志落盘 JSONL 而不改 SQLite 表结构

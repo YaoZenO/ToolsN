@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""YaoKit Qt 界面自动化回归、架构红线检查与性能门槛断言测试（100% 隔离临时目录，严禁触碰真实用户库）。"""
+"""ToolsN Qt 界面自动化回归、架构红线检查与性能门槛断言测试（100% 隔离临时目录，严禁触碰真实用户库）。"""
 import atexit
 import os
 import shutil
@@ -9,22 +9,22 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
-_TMP = Path(tempfile.mkdtemp(prefix="yaokit-qt-test-"))
+_TMP = Path(tempfile.mkdtemp(prefix="toolsn-qt-test-"))
 atexit.register(lambda: shutil.rmtree(str(_TMP), ignore_errors=True))
-os.environ["YAOKIT_DATA_DIR"] = str(_TMP)
+os.environ["TOOLSN_DATA_DIR"] = str(_TMP)
 
 REPO = Path(__file__).resolve().parent.parent
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from yaokit.core.store import Store  # noqa: E402
-from yaokit.paths import DATA_DIR, load_settings  # noqa: E402
-from yaokit.ui.qt import (  # noqa: E402
+from toolsn.core.store import Store  # noqa: E402
+from toolsn.paths import DATA_DIR, load_settings  # noqa: E402
+from toolsn.ui.qt import (  # noqa: E402
     CHECK_ROLE, QT_BINDING, WIN_FRAMELESS, QtWidgets, enable_high_dpi,
 )
-from yaokit.ui.rename_batches import BatchHistoryDialog, pick_batch_for_undo  # noqa: E402
-from yaokit.ui.theme import resolve_fonts  # noqa: E402
-from yaokit.ui.window import MainWindow  # noqa: E402
+from toolsn.ui.rename_batches import BatchHistoryDialog, pick_batch_for_undo  # noqa: E402
+from toolsn.ui.theme import resolve_fonts  # noqa: E402
+from toolsn.ui.window import MainWindow  # noqa: E402
 
 
 def main():
@@ -37,7 +37,7 @@ def main():
     assert load_settings(bom_cfg).get("mode") == "dark", "带 UTF-8 BOM 的配置文件应正常解析"
 
     # 单文件上限守则（AGENTS.md 守则 A：<= 600 行）与 core 零 GUI 依赖守则
-    for py in sorted((REPO / "yaokit").rglob("*.py")):
+    for py in sorted((REPO / "toolsn").rglob("*.py")):
         lines = py.read_text(encoding="utf-8").splitlines()
         assert len(lines) <= 600, "%s 行数超限: %d > 600" % (py.name, len(lines))
         if "core" in py.parts:
@@ -285,7 +285,7 @@ def main():
     # 9. 系统外观页回归（接管旧 dev/verify_system_theme.py 的覆盖面）：
     #    桩掉注册表/系统调用，只验界面行为——选中态跟随系统、点哪张切哪张、
     #    点击立刻返回、忙碌态拒绝切换、平台不支持时不出控件。
-    import yaokit.pages.appearance as ap
+    import toolsn.pages.appearance as ap
 
     state = {"dark": False, "writes": 0}
     saved = (ap.system_theme_available, ap.system_theme_is_dark, ap.set_system_theme)

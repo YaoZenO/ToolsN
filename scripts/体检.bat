@@ -1,13 +1,13 @@
 @echo off
 chcp 936 >nul 2>nul
 setlocal enabledelayedexpansion
-title YaoKit - 环境体检
+title ToolsN - 环境体检
 set "HERE=%~dp0"
 if "%HERE:~-1%"=="\" set "HERE=%HERE:~0,-1%"
 set "REPO=%HERE%\.."
 
 echo ==========================================
-echo    YaoKit  环境体检
+echo    ToolsN  环境体检
 echo ==========================================
 echo 程序目录：%HERE%
 echo.

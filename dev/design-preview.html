@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>YaoKit · 视觉方向</title>
+<title>ToolsN · 视觉方向</title>
 <style>
   /* ============================================================
      设计稿变量
@@ -1119,7 +1119,7 @@
 
   <!-- 稿纸工具栏：方向 / 页面 / 明暗 -->
   <div class="studio-bar">
-    <div class="studio-brand">YaoKit <span>视觉方向</span></div>
+    <div class="studio-brand">ToolsN <span>视觉方向</span></div>
     <div class="studio-group">
       <button type="button" data-theme-choice="paper" class="active">A · 纸感档案</button>
       <button type="button" data-theme-choice="slate">B · 冷灰工作台</button>
@@ -1144,7 +1144,7 @@
       <div class="titlebar">
         <div class="titlebar-left">
           <img class="app-icon" src="../file-search/assets/icons/appicon-light_64.png" alt="">
-          <span>YaoKit</span>
+          <span>ToolsN</span>
         </div>
         <div class="window-controls">
           <button class="win-btn" type="button" aria-label="最小化">
@@ -1163,8 +1163,8 @@
         <!-- 侧栏 -->
         <aside class="sidebar">
           <div class="brand">
-            <img class="wordmark wordmark-light" src="../file-search/assets/svg/yaokit-signature.svg" alt="YaoKit">
-            <img class="wordmark wordmark-dark" src="../file-search/assets/icons/wordmark-dark.png" alt="YaoKit">
+            <img class="wordmark wordmark-light" src="../file-search/assets/svg/toolsn-signature.svg" alt="ToolsN">
+            <img class="wordmark wordmark-dark" src="../file-search/assets/icons/wordmark-dark.png" alt="ToolsN">
           </div>
 
           <nav class="nav">
@@ -1286,7 +1286,7 @@
                     </span>
                     <span class="folder-text">
                       <span class="folder-name">samples</span>
-                      <span class="folder-path">D:\02_Projects\YaoKit\samples</span>
+                      <span class="folder-path">D:\02_Projects\ToolsN\samples</span>
                     </span>
                     <span class="count-badge">5</span>
                   </button>
@@ -1456,7 +1456,7 @@
                     </span>
                     <span class="folder-text">
                       <span class="folder-name">samples</span>
-                      <span class="folder-path">D:\02_Projects\YaoKit\samples</span>
+                      <span class="folder-path">D:\02_Projects\ToolsN\samples</span>
                     </span>
                     <span class="count-badge">5</span>
                   </button>
@@ -1548,7 +1548,7 @@
               <div class="card appearance-card">
                 <div class="appearance-copy">
                   <h2>系统深浅色</h2>
-                  <p>只切换 Windows 的全局外观。<br>YaoKit 窗口的明暗在左下角切换。</p>
+                  <p>只切换 Windows 的全局外观。<br>ToolsN 窗口的明暗在左下角切换。</p>
                   <div class="segmented" role="group" aria-label="系统深浅色">
                     <button type="button" data-system-mode="light">浅色</button>
                     <button type="button" class="is-active" data-system-mode="dark">深色</button>
@@ -1611,7 +1611,7 @@
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
                     <path d="M3.5 6.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v8.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/>
                   </svg>
-                  <span class="path">C:\Users\Lenovo\AppData\Local\YaoKit\index.db</span>
+                  <span class="path">C:\Users\Lenovo\AppData\Local\ToolsN\index.db</span>
                   <button class="btn btn-ghost btn-sm" type="button">复制路径</button>
                 </div>
                 <p class="settings-desc">索引只记录文件位置和正文片段，不会复制或移动原文件。</p>
@@ -1641,14 +1641,14 @@
                   </div>
                   <div class="about-item">
                     <span class="about-key">版本</span>
-                    <span class="about-value">YaoKit 0.1.1</span>
+                    <span class="about-value">ToolsN 0.1.1</span>
                   </div>
                 </div>
               </div>
 
               <div class="settings-foot">
                 <img src="../file-search/assets/icons/windows11_48.png" alt="">
-                Windows 10 / 11 · YaoKit 0.1.1
+                Windows 10 / 11 · ToolsN 0.1.1
               </div>
             </div>
           </div>
@@ -1697,7 +1697,7 @@
   const modeToggle = document.getElementById('mode-toggle');
   const modeLabel = document.getElementById('mode-toggle-label');
   let systemMode = 'dark';   /* Windows 的深浅色 */
-  let toolMode = 'light';    /* 只影响 YaoKit 窗口 */
+  let toolMode = 'light';    /* 只影响 ToolsN 窗口 */
 
   function applyMode() {
     body.dataset.mode = toolMode;

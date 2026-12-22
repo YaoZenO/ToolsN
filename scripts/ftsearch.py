@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """scripts/ftsearch.py — 薄兼容入口（Thin Compatibility Shim）。
 
-历史 5,500+ 行 Tkinter 单文件已全面迁移至 yaokit/（Qt 架构 + 纯核心层）。
+历史 5,500+ 行 Tkinter 单文件已全面迁移至 toolsn/（Qt 架构 + 纯核心层）。
 本文件只负责向后兼容旧启动脚本（体检.bat / 体检.sh / 启动检索.sh）与历史调用方，
-把旧名字重新导出到 yaokit 包；严禁再往此文件堆砌业务或 UI 代码。
+把旧名字重新导出到 toolsn 包；严禁再往此文件堆砌业务或 UI 代码。
 """
 import sys
 from pathlib import Path
@@ -13,7 +13,7 @@ _REPO_ROOT = BASE_DIR.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from yaokit.paths import (  # noqa: E402, F401
+from toolsn.paths import (  # noqa: E402, F401
     APP_NAME,
     APP_TITLE,
     APP_VERSION,
@@ -35,7 +35,7 @@ from yaokit.paths import (  # noqa: E402, F401
     load_settings,
     save_setting,
 )
-from yaokit.core.extractors import (  # noqa: E402, F401
+from toolsn.core.extractors import (  # noqa: E402, F401
     CJK_PATTERN,
     DOCX_EXTS,
     HAS_OLE,
@@ -63,7 +63,7 @@ from yaokit.core.extractors import (  # noqa: E402, F401
     tokenize,
     xlrd,
 )
-from yaokit.core.store import (  # noqa: E402, F401
+from toolsn.core.store import (  # noqa: E402, F401
     Store,
     _dir_summary,
     _like_pattern,
@@ -71,14 +71,14 @@ from yaokit.core.store import (  # noqa: E402, F401
     open_path,
     reveal_path,
 )
-from yaokit.core.system_theme import (  # noqa: E402, F401
+from toolsn.core.system_theme import (  # noqa: E402, F401
     SYSTEM_THEME_KEY,
     _broadcast_color_change,
     set_system_theme,
     system_theme_available,
     system_theme_is_dark,
 )
-from yaokit.cli import (  # noqa: E402, F401
+from toolsn.cli import (  # noqa: E402, F401
     _collect_doctor_report,
     _fts5_available,
     _module_version,

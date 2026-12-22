@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""在任意平台上渲染 YaoKit 界面并截图（Qt 离屏渲染，不依赖桌面会话）。
+"""在任意平台上渲染 ToolsN 界面并截图（Qt 离屏渲染，不依赖桌面会话）。
 
     python dev/shot_qt.py 输出目录 [--size 1180x720] [--search 预算]
 
@@ -18,12 +18,12 @@ REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-_TMP = Path(tempfile.mkdtemp(prefix="yaokit-shot-"))
-os.environ.setdefault("YAOKIT_DATA_DIR", str(_TMP))
+_TMP = Path(tempfile.mkdtemp(prefix="toolsn-shot-"))
+os.environ.setdefault("TOOLSN_DATA_DIR", str(_TMP))
 
-from yaokit.core.store import Store  # noqa: E402
-from yaokit.ui.qt import QT_BINDING, QtWidgets, enable_high_dpi  # noqa: E402
-from yaokit.ui.window import MainWindow  # noqa: E402
+from toolsn.core.store import Store  # noqa: E402
+from toolsn.ui.qt import QT_BINDING, QtWidgets, enable_high_dpi  # noqa: E402
+from toolsn.ui.window import MainWindow  # noqa: E402
 
 PAGES = ("search", "theme", "settings", "rename")
 

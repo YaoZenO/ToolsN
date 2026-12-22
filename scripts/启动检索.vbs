@@ -1,4 +1,4 @@
-' YaoKit 启动器（Windows）：只走 Qt 架构（yaokit/app.py），需要带 PySide6 或 PyQt5 的 Python。
+' ToolsN 启动器（Windows）：只走 Qt 架构（toolsn/app.py），需要带 PySide6 或 PyQt5 的 Python。
 Option Explicit
 
 Dim fso, sh, baseDir, repoDir, qtApp, candidates, pyw, i
@@ -8,10 +8,10 @@ Set sh = CreateObject("WScript.Shell")
 
 baseDir = fso.GetParentFolderName(WScript.ScriptFullName)
 repoDir = fso.GetParentFolderName(baseDir)
-qtApp = fso.BuildPath(repoDir, "yaokit\app.py")
+qtApp = fso.BuildPath(repoDir, "toolsn\app.py")
 
 If Not fso.FileExists(qtApp) Then
-    MsgBox "找不到主程序：" & vbCrLf & qtApp, 16, "YaoKit"
+    MsgBox "找不到主程序：" & vbCrLf & qtApp, 16, "ToolsN"
     WScript.Quit 1
 End If
 
@@ -48,7 +48,7 @@ End If
 
 If pyw = "" Then
     MsgBox "没有找到带 PySide6 或 PyQt5 的 Python。" & vbCrLf & _
-           "安装：pip install PySide6（或 PyQt5==5.15.4）", 16, "YaoKit"
+           "安装：pip install PySide6（或 PyQt5==5.15.4）", 16, "ToolsN"
     WScript.Quit 1
 End If
 

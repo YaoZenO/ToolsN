@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""YaoKit 批量重命名「勾选与扩展名筛选」确定性属性测试（纯 Python 3.8 标准库，不碰用户真实数据）。
+"""ToolsN 批量重命名「勾选与扩展名筛选」确定性属性测试（纯 Python 3.8 标准库，不碰用户真实数据）。
 
 覆盖清单：
   1. 架构红线：rename_select 零 GUI 导入且不超行数上限
@@ -25,12 +25,12 @@ REPO = Path(__file__).resolve().parent.parent
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from yaokit.core.rename import RenameRule, build_plan, execute_plan, scan_directory, undo_batch  # noqa: E402
-from yaokit.core.rename_select import (  # noqa: E402
+from toolsn.core.rename import RenameRule, build_plan, execute_plan, scan_directory, undo_batch  # noqa: E402
+from toolsn.core.rename_select import (  # noqa: E402
     NO_EXT_LABEL, Selection, collect_extensions, ext_label, norm_ext,
 )
 
-_SCRATCH = Path(tempfile.mkdtemp(prefix="yaokit-rename-select-"))
+_SCRATCH = Path(tempfile.mkdtemp(prefix="toolsn-rename-select-"))
 atexit.register(lambda: shutil.rmtree(str(_SCRATCH), ignore_errors=True))
 
 FORBIDDEN_GUI = {"tkinter", "Tkinter", "PyQt5", "PyQt6", "PySide2", "PySide6"}
@@ -66,7 +66,7 @@ def _snapshot(root):
 
 # 1. 架构红线与行数门禁
 def prop_zero_gui_and_line_limits():
-    p = REPO / "yaokit" / "core" / "rename_select.py"
+    p = REPO / "toolsn" / "core" / "rename_select.py"
     text = p.read_text(encoding="utf-8")
     lines = len(text.splitlines())
     assert lines <= 250, "rename_select.py 行数超限: %d > 250" % lines

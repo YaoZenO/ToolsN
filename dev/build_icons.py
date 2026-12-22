@@ -16,7 +16,7 @@ REPO = Path(__file__).resolve().parent.parent
 SVG_DIR = REPO / "assets" / "svg"
 OUT_DIR = REPO / "assets" / "icons"
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
-# 白名单：只栅格化界面单色/小图标，排除品牌标（yaokit-*.svg 由 build_app_icons.py 负责）。
+# 白名单：只栅格化界面单色/小图标，排除品牌标（toolsn-*.svg 由 build_app_icons.py 负责）。
 # 每个图标只出实际用到的精确尺寸 + 96px 母图（兜底降采样），避免膨胀出上百张无用 PNG。
 UI_ICONS = {
     "display":   ("display.svg",            (17, 96)),

@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""清理 YaoKit 的本地构建产物目录。
+"""清理 ToolsN 的本地构建产物目录。
 
 安全护栏（全部满足才删）：
   1. 目标名字必须在白名单内（只认构建/截图中间产物）；
   2. 解析符号链接后的真实路径必须位于仓库根之下；
   3. 目标不得被 git 跟踪（避免误删入库文件）；
-  4. 给了 --expect-version 时，先用目录内的 YaoKit.exe doctor 实测版本，
+  4. 给了 --expect-version 时，先用目录内的 ToolsN.exe doctor 实测版本，
      测不出或版本不符就拒绝删除；
   5. 默认只预览，加 --yes 才真正删除。
 
@@ -84,8 +84,8 @@ def _human(size):
 
 
 def _find_exe(path):
-    """在目录内找 YaoKit.exe。PyInstaller 产物在 <dir>/YaoKit/YaoKit.exe。"""
-    for rel in (os.path.join("YaoKit", "YaoKit.exe"), "YaoKit.exe"):
+    """在目录内找 ToolsN.exe。PyInstaller 产物在 <dir>/ToolsN/ToolsN.exe。"""
+    for rel in (os.path.join("ToolsN", "ToolsN.exe"), "ToolsN.exe"):
         exe = os.path.join(path, rel)
         if os.path.isfile(exe):
             return exe
@@ -105,10 +105,10 @@ def _decode(raw):
 
 
 def _probe_version(path):
-    """跑目录里的 YaoKit.exe doctor 取版本号。返回 (版本号或 None, 说明)。"""
+    """跑目录里的 ToolsN.exe doctor 取版本号。返回 (版本号或 None, 说明)。"""
     exe = _find_exe(path)
     if exe is None:
-        return None, "目录内没有 YaoKit.exe，无法核对版本"
+        return None, "目录内没有 ToolsN.exe，无法核对版本"
     try:
         proc = subprocess.run([exe, "doctor"], capture_output=True, timeout=60)
     except subprocess.TimeoutExpired:
@@ -155,13 +155,13 @@ def _check(rel, expect_version):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="清理 YaoKit 本地构建产物（默认只预览）")
+        description="清理 ToolsN 本地构建产物（默认只预览）")
     parser.add_argument(
         "targets", nargs="*", default=["_dist"],
         help="要清理的目录名，默认 _dist")
     parser.add_argument(
         "--expect-version", dest="expect_version", default=None,
-        help="删除前用 YaoKit.exe doctor 核对版本，不符则拒绝")
+        help="删除前用 ToolsN.exe doctor 核对版本，不符则拒绝")
     parser.add_argument(
         "--yes", action="store_true",
         help="真正删除；不加则只预览")

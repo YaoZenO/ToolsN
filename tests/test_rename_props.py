@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""YaoKit 批量重命名核心引擎确定性属性测试（纯 Python 3.8 标准库，不碰用户真实数据）。
+"""ToolsN 批量重命名核心引擎确定性属性测试（纯 Python 3.8 标准库，不碰用户真实数据）。
 
 覆盖清单：
   1. 架构红线：rename_platform / rename_journal / rename 零 GUI 导入 & 行数上限
   2. 属性测试（随机种子）：任何规则/冲突组合下永不覆盖原文件（内容多重集严格守恒）
-  3. 环互换（2-环/3-环）、多步链、仅大小写改名（经 .yaokit.*.tmp）与跨目录非环
+  3. 环互换（2-环/3-环）、多步链、仅大小写改名（经 .toolsn.*.tmp）与跨目录非环
   4. 属性测试（随机种子）：执行后立即撤销严格还原初始文件树与 Store 索引路径
   5. FAT32 2 秒 mtime 容差与撤销前外部修改保护（不覆盖）
   6. 校验与平台约束：Windows 保留名、非法字符策略、尾点/尾空格、260 字符路径、V-01/V-09
@@ -12,6 +12,7 @@
   8. 不可写日志目录硬拦截：零文件被改动
   9. 递归扫描（隐藏开关）与 30 天 / 体积上限日志清理
  10. 5 段管线与正则反向引用
+ 11. 改名前后临时名前缀兼容：新旧前缀都必须被扫描跳过与清理
 
 用法：
     tools/py38/python.exe tests/test_rename_props.py
@@ -33,18 +34,20 @@ REPO = Path(__file__).resolve().parent.parent
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from yaokit.core.rename import (  # noqa: E402
+from toolsn.core.rename import (  # noqa: E402
     RenameItem, RenamePlan, RenameRule, build_plan, cleanup_old_logs,
-    execute_plan, list_batches, parse_template, scan_directory, undo_batch,
+    cleanup_stale_temps, execute_plan, list_batches, parse_template,
+    scan_directory, undo_batch,
 )
-from yaokit.core.rename_platform import (  # noqa: E402
+from toolsn.core.rename_journal import is_tmp_name  # noqa: E402
+from toolsn.core.rename_platform import (  # noqa: E402
     check_protected_dir, clean_illegal_chars, get_file_date,
     is_case_insensitive_fs, norm_key, normalize_nfc, supports_creation_time,
     validate_filename,
 )
-from yaokit.core.store import Store  # noqa: E402
+from toolsn.core.store import Store  # noqa: E402
 
-_SCRATCH = Path(tempfile.mkdtemp(prefix="yaokit-rename-prop-"))
+_SCRATCH = Path(tempfile.mkdtemp(prefix="toolsn-rename-prop-"))
 atexit.register(lambda: shutil.rmtree(str(_SCRATCH), ignore_errors=True))
 
 FORBIDDEN_GUI = {"tkinter", "Tkinter", "PyQt5", "PyQt6", "PySide2", "PySide6"}
@@ -63,12 +66,11 @@ def run_case(name, fn):
 
 
 def _snapshot_tree(root):
-    """返回 {相对路径: 文件字节内容}，排除临时文件。"""
+    """返回 {相对路径: 文件字节内容}，排除临时文件（新旧前缀都算）。"""
     snap = {}
     for cur, _dirs, files in os.walk(str(root)):
         for fn in files:
-            assert not (fn.startswith(".yaokit.") and fn.endswith(".tmp")), (
-                "发现残留临时文件: %s" % fn)
+            assert not is_tmp_name(fn), "发现残留临时文件: %s" % fn
             full = os.path.join(cur, fn)
             rel = os.path.relpath(full, str(root))
             snap[rel] = Path(full).read_bytes()
@@ -94,7 +96,7 @@ def prop_zero_gui_and_line_limits():
         "rename.py": 550,
     }
     for fname, max_lines in limits.items():
-        p = REPO / "yaokit" / "core" / fname
+        p = REPO / "toolsn" / "core" / fname
         text = p.read_text(encoding="utf-8")
         lines = len(text.splitlines())
         assert lines <= max_lines, "%s 行数超限: %d > %d" % (fname, lines, max_lines)
@@ -417,6 +419,34 @@ def prop_pipeline_regex_and_tokens():
     assert plan.items[0].dst_name == "PIPELINE_DIR_05-12-2026_INVOICE_01.pdf", plan.items[0].dst_name
 
 
+# 11. 改名前后临时名前缀兼容：新旧前缀都必须被跳过与清理
+def prop_tmp_prefix_legacy_compat():
+    assert is_tmp_name(".toolsn.abc123.tmp")
+    assert is_tmp_name(".yaokit.abc123.tmp"), "旧前缀必须继续被识别"
+    # 用户自己的文件不能被误判：只认「前缀 + .tmp 结尾」这一种形状
+    assert not is_tmp_name("report.tmp")
+    assert not is_tmp_name(".toolsn.abc123.txt")
+    assert not is_tmp_name(".yaokit-notes.tmp")
+    assert not is_tmp_name("toolsn.abc.tmp")
+
+    root = _SCRATCH / "tmp_prefix_dir"
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "keep.txt").write_bytes(b"user-file")
+    (root / ".toolsn.deadbeef.tmp").write_bytes(b"new-orphan")
+    (root / ".yaokit.deadbeef.tmp").write_bytes(b"legacy-orphan")
+
+    files, _ = scan_directory(root, recursive=True, include_hidden=True)
+    names = sorted(f.name for f in files)
+    assert names == ["keep.txt"], "新旧临时文件都必须被扫描跳过，实际: %s" % names
+
+    # 超过 24 小时的孤儿（两种前缀）都要被清掉，用户文件不动
+    stale = time.time() - 2 * 86400
+    for orphan in (".toolsn.deadbeef.tmp", ".yaokit.deadbeef.tmp"):
+        os.utime(str(root / orphan), (stale, stale))
+    cleanup_stale_temps([str(root)])
+    assert sorted(os.listdir(str(root))) == ["keep.txt"]
+
+
 def main():
     cases = [
         ("zero_gui_and_line_limits", prop_zero_gui_and_line_limits),
@@ -429,6 +459,7 @@ def main():
         ("unwritable_log_dir_blocks_execution", prop_unwritable_log_dir_blocks_execution),
         ("scan_recursive_hidden_and_log_cleanup", prop_scan_recursive_hidden_and_log_cleanup),
         ("pipeline_regex_and_tokens", prop_pipeline_regex_and_tokens),
+        ("tmp_prefix_legacy_compat", prop_tmp_prefix_legacy_compat),
     ]
     for name, fn in cases:
         run_case(name, fn)

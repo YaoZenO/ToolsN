@@ -52,7 +52,7 @@ jobs:
           # 原先锁的 6.4.3 根本没有 cp38 wheel —— PyPI 上 6.3~6.5 线都跳过了 cp38，
           # 实测报 "No matching distribution found for PySide6==6.4.3"。
           # 6.6.x 虽有 cp38 wheel 但要求 manylinux_2_28，老 pip 认不出来。
-          # 麒麟 V10 / UOS 上若装不了 PySide6，运行时由 yaokit/ui/qt.py 自动回退 PyQt5。
+          # 麒麟 V10 / UOS 上若装不了 PySide6，运行时由 toolsn/ui/qt.py 自动回退 PyQt5。
           pip3 install pyinstaller==5.13.2 pillow "PySide6==6.2.4"
 
       - name: Build onedir
@@ -66,12 +66,12 @@ jobs:
           # 这就是之前 smoke 与 doctor 失败的真正根因（构建成功 ≠ Qt 被打进包）。
           xvfb-run -a python3 -m PyInstaller --noconfirm --clean \
             --distpath dist --workpath build/pyi \
-            build/yaokit.spec
+            build/toolsn.spec
           # 构建完立刻自证：Qt 到底进包没有。缺了就在这一步报错，
           # 而不是等到 smoke / doctor 才发现。
           python3 - <<'PY'
           import glob, sys
-          libs = glob.glob('dist/YaoKit/**/libQt6Core.so*', recursive=True)
+          libs = glob.glob('dist/ToolsN/**/libQt6Core.so*', recursive=True)
           print('Qt6Core 库:', libs)
           if not libs:
               print('致命：包里没有 libQt6Core.so —— PySide6 hook 被静默跳过了')
@@ -97,7 +97,7 @@ jobs:
         run: |
           # 失败时必须看得到原因：以前直接 & 启动、stderr 丢弃，挂了什么都不知道。
           # 这里把输出落到日志文件，退出时打印出来。
-          xvfb-run -a ./dist/YaoKit/YaoKit > /tmp/smoke.log 2>&1 &
+          xvfb-run -a ./dist/ToolsN/ToolsN > /tmp/smoke.log 2>&1 &
           APP_PID=$!
           sleep 12
           if kill -0 $APP_PID 2>/dev/null; then
@@ -122,20 +122,20 @@ jobs:
       # 结果 PDF 检索在成品包里静默失效、界面毫无提示。这里直接拿 doctor 的结论卡一道。
       - name: Self-check (doctor)
         run: |
-          ./dist/YaoKit/YaoKit doctor || true
-          cat "dist/YaoKit/诊断报告.txt"
-          grep -q "结论：各项检查通过" "dist/YaoKit/诊断报告.txt"
-          grep -q "pypdf（PDF）：已加载" "dist/YaoKit/诊断报告.txt"
+          ./dist/ToolsN/ToolsN doctor || true
+          cat "dist/ToolsN/诊断报告.txt"
+          grep -q "结论：各项检查通过" "dist/ToolsN/诊断报告.txt"
+          grep -q "pypdf（PDF）：已加载" "dist/ToolsN/诊断报告.txt"
 
       - name: Package .deb
         run: |
           set -e
           rm -rf debroot
-          mkdir -p debroot/DEBIAN debroot/opt/yaokit \
+          mkdir -p debroot/DEBIAN debroot/opt/toolsn \
                    debroot/usr/share/applications debroot/usr/share/icons/hicolor/256x256/apps
-          cp -a dist/YaoKit/. debroot/opt/yaokit/
+          cp -a dist/ToolsN/. debroot/opt/toolsn/
           cat > debroot/DEBIAN/control <<CTL
-          Package: yaokit
+          Package: toolsn
           Version: ${APP_VERSION}
           Section: utils
           Priority: optional
@@ -148,35 +148,35 @@ jobs:
           from PIL import Image
           img = Image.open('build/app.ico').convert('RGBA')
           img.resize((256, 256), Image.LANCZOS).save(
-              'debroot/usr/share/icons/hicolor/256x256/apps/yaokit.png')
+              'debroot/usr/share/icons/hicolor/256x256/apps/toolsn.png')
           PY
-          cat > debroot/usr/share/applications/yaokit.desktop <<'DESK'
+          cat > debroot/usr/share/applications/toolsn.desktop <<'DESK'
           [Desktop Entry]
           Type=Application
-          Name=YaoKit
+          Name=ToolsN
           Comment=Local full-text search and batch rename
-          Exec=/opt/yaokit/YaoKit
-          Icon=yaokit
+          Exec=/opt/toolsn/ToolsN
+          Icon=toolsn
           Categories=Utility;FileTools;
           DESK
-          dpkg-deb --build --root-owner-group debroot "YaoKit-${APP_VERSION}-linux-amd64.deb"
+          dpkg-deb --build --root-owner-group debroot "ToolsN-${APP_VERSION}-linux-amd64.deb"
 
       - name: Package portable tarball
         run: |
-          tar -czf "YaoKit-${APP_VERSION}-linux-portable.tar.gz" -C dist YaoKit
+          tar -czf "ToolsN-${APP_VERSION}-linux-portable.tar.gz" -C dist ToolsN
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: linux
           path: |
-            YaoKit-${{ env.APP_VERSION }}-linux-amd64.deb
-            YaoKit-${{ env.APP_VERSION }}-linux-portable.tar.gz
+            ToolsN-${{ env.APP_VERSION }}-linux-amd64.deb
+            ToolsN-${{ env.APP_VERSION }}-linux-portable.tar.gz
 
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            YaoKit-${{ env.APP_VERSION }}-linux-amd64.deb
-            YaoKit-${{ env.APP_VERSION }}-linux-portable.tar.gz
+            ToolsN-${{ env.APP_VERSION }}-linux-amd64.deb
+            ToolsN-${{ env.APP_VERSION }}-linux-portable.tar.gz

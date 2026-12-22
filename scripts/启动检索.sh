@@ -1,6 +1,6 @@
 #!/bin/sh
 # ============================================================
-#  YaoKit —— Linux 图形界面启动器（Qt 架构）
+#  ToolsN —— Linux 图形界面启动器（Qt 架构）
 #  适用于：银河麒麟 V10、中标麒麟(NeoKylin)、UOS、Ubuntu、Debian
 #  作用与 Windows 版里的「启动检索.vbs」完全相同
 # ============================================================
@@ -12,7 +12,7 @@ cd "$REPO" || exit 1
 PY=""
 for candidate in "$REPO/.buildenv/bin/python3" "$REPO/.buildenv38/bin/python3" "$REPO/.venv/bin/python3" "$DIR/.venv/bin/python3" python3 python; do
     if command -v "$candidate" >/dev/null 2>&1; then
-        if "$candidate" -c "import yaokit.ui.qt" >/dev/null 2>&1; then
+        if "$candidate" -c "import toolsn.ui.qt" >/dev/null 2>&1; then
             PY="$candidate"
             break
         fi
@@ -38,7 +38,7 @@ if [ -z "$1" ] && [ -z "$DISPLAY" ] && [ -z "$WAYLAND_DISPLAY" ]; then
 fi
 
 if [ -z "$1" ]; then
-    exec "$PY" "$REPO/yaokit/app.py"
+    exec "$PY" "$REPO/toolsn/app.py"
 fi
 
 exec "$PY" "$DIR/ftsearch.py" "$@"

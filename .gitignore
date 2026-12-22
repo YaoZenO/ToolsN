@@ -33,8 +33,8 @@ release/
 
 # PyInstaller 的工作目录在里面，但打包配置本身要入库，否则别人 clone 下来没法构建
 build/*
-!build/yaokit.spec
-!build/yaokitProbe.spec
+!build/toolsn.spec
+!build/toolsnProbe.spec
 !build/app.ico
 !build/version_info.txt
 

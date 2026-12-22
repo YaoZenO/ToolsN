@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""YaoKit 历史 Bug 回归与属性测试集（纯标准库，Python 3.8+ 离线可跑）。
+"""ToolsN 历史 Bug 回归与属性测试集（纯标准库，Python 3.8+ 离线可跑）。
 
 覆盖原则（见 AGENTS.md 守则 C）：
-  1. 架构红线：yaokit/core/ 与 yaokit/paths.py 严禁导入任何 GUI 库
+  1. 架构红线：toolsn/core/ 与 toolsn/paths.py 严禁导入任何 GUI 库
   2. 历史 Bug 0cbd004：纯子目录树任意深度检索、随机增删改后的幂等与僵尸条目清理
   3. 历史 Bug c6bfaac/0181cf6：离线依赖（pypdf/olefile/xlrd）加载与 5 份旧格式样本解析
   4. 历史 Bug b892470：预生成 ICO 的 BMP 帧完整性与 BGRA 通道序校验（防红蓝对调）
@@ -30,14 +30,14 @@ REPO = Path(__file__).resolve().parent.parent
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from yaokit.core.extractors import (  # noqa: E402
+from toolsn.core.extractors import (  # noqa: E402
     HAS_OLE, HAS_PDF, HAS_XLRD, build_match_expression, extract_text, tokenize,
 )
-from yaokit.core.store import Store  # noqa: E402
-from yaokit.core.system_theme import _broadcast_color_change  # noqa: E402
-from yaokit.paths import SCHEMA_VERSION, _writable_dir  # noqa: E402
+from toolsn.core.store import Store  # noqa: E402
+from toolsn.core.system_theme import _broadcast_color_change  # noqa: E402
+from toolsn.paths import SCHEMA_VERSION, _writable_dir  # noqa: E402
 
-_SCRATCH = Path(tempfile.mkdtemp(prefix="yaokit-prop-"))
+_SCRATCH = Path(tempfile.mkdtemp(prefix="toolsn-prop-"))
 atexit.register(lambda: shutil.rmtree(str(_SCRATCH), ignore_errors=True))
 
 FORBIDDEN_GUI_IMPORTS = {"tkinter", "Tkinter", "PyQt5", "PyQt6", "PySide2", "PySide6"}
@@ -58,8 +58,8 @@ def run_case(name, func):
 
 # 1. 架构红线：core/ 与 paths.py 严禁 import 任何 GUI 库
 def prop_core_has_zero_gui_imports():
-    targets = [REPO / "yaokit" / "paths.py"] + sorted((REPO / "yaokit" / "core").glob("*.py"))
-    assert targets, "yaokit/core 下没有模块"
+    targets = [REPO / "toolsn" / "paths.py"] + sorted((REPO / "toolsn" / "core").glob("*.py"))
+    assert targets, "toolsn/core 下没有模块"
     for path in targets:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):

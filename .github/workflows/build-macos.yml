@@ -60,7 +60,7 @@ jobs:
         run: |
           pyinstaller --noconfirm --clean \
             --distpath dist --workpath build/pyi \
-            build/yaokit.spec
+            build/toolsn.spec
 
       - name: Patch base_library.zip with ipaddress
         run: |
@@ -79,7 +79,7 @@ jobs:
       - name: Smoke test (launch and stay alive)
         run: |
           # 失败时必须看得到原因：输出落到日志文件，退出时打印出来。
-          ./dist/YaoKit.app/Contents/MacOS/YaoKit > /tmp/smoke.log 2>&1 &
+          ./dist/ToolsN.app/Contents/MacOS/ToolsN > /tmp/smoke.log 2>&1 &
           APP_PID=$!
           sleep 12
           if kill -0 $APP_PID 2>/dev/null; then
@@ -99,27 +99,27 @@ jobs:
 
       - name: Self-check (doctor)
         run: |
-          ./dist/YaoKit.app/Contents/MacOS/YaoKit doctor || true
-          REPORT="dist/YaoKit.app/Contents/MacOS/诊断报告.txt"
+          ./dist/ToolsN.app/Contents/MacOS/ToolsN doctor || true
+          REPORT="dist/ToolsN.app/Contents/MacOS/诊断报告.txt"
           cat "$REPORT"
           grep -q "结论：各项检查通过" "$REPORT"
           grep -q "pypdf（PDF）：已加载" "$REPORT"
 
       - name: Create DMG
         run: |
-          hdiutil create -volname YaoKit \
-            -srcfolder dist/YaoKit.app \
+          hdiutil create -volname ToolsN \
+            -srcfolder dist/ToolsN.app \
             -ov -format UDZO \
-            "YaoKit-${APP_VERSION}-macos-${{ matrix.arch }}.dmg"
+            "ToolsN-${APP_VERSION}-macos-${{ matrix.arch }}.dmg"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: macos-${{ matrix.arch }}
-          path: YaoKit-${{ env.APP_VERSION }}-macos-${{ matrix.arch }}.dmg
+          path: ToolsN-${{ env.APP_VERSION }}-macos-${{ matrix.arch }}.dmg
 
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: YaoKit-${{ env.APP_VERSION }}-macos-${{ matrix.arch }}.dmg
+          files: ToolsN-${{ env.APP_VERSION }}-macos-${{ matrix.arch }}.dmg

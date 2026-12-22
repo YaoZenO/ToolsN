@@ -20,8 +20,8 @@ EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 SIZES = (16, 24, 32, 48, 64, 128, 256)
 
 VARIANTS = {
-    "light": "yaokit-icon-light.svg",
-    "dark": "yaokit-icon-dark.svg",
+    "light": "toolsn-icon-light.svg",
+    "dark": "toolsn-icon-dark.svg",
 }
 
 HTML = """<!DOCTYPE html><html><head><meta charset="utf-8">
@@ -65,7 +65,7 @@ def main():
     print("build/app.ico           %6d B" % (REPO / "build" / "app.ico").stat().st_size)
 
 
-SIGNATURE_SRC = SRC_DIR / "yaokit-signature.svg"
+SIGNATURE_SRC = SRC_DIR / "toolsn-signature.svg"
 # 侧栏里签名按 168 宽显示（wordmark_pixmap 的 target_width），2 倍图存 332 宽，
 # 由 Qt 按 2:1 缩下去，笔锋才不会糊。
 SIGNATURE_W, SIGNATURE_H = 512, 184
