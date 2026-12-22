@@ -27,14 +27,17 @@ jobs:
           apt-get update
           # libxcb-* 这一组是 Qt 走真实 xcb 平台插件（smoke test 用 xvfb 起 GUI）的硬依赖，
           # 缺任何一个都会报 "Could not load the Qt platform plugin xcb" 直接退出。
-          # libglib2.0-0 同理：PySide6 的 Qt 库依赖 libglib-2.0.so.0，缺它会报
-          # "ImportError('libglib-2.0.so.0: cannot open shared object file')"，
-          # 此时 Qt 库其实已经在包里（xvfb 修复生效），只是运行时缺系统库。
+          # libglib2.0-0 与 libgssapi-krb5-2 是 PySide6 的 Qt 库直接 dlopen 的系统库：
+          #   缺 glib   → ImportError('libglib-2.0.so.0: cannot open shared object file')
+          #   缺 krb5   → ImportError('libgssapi_krb5.so.2: cannot open shared object file')
+          # 构建日志会先给 WARNING: Cannot find libgssapi_krb5.so.2 (needed by
+          # PySide6/QtWidgets.abi3.so)，Qt 库已进包但运行时加载失败。
           # 这两类问题以前被 qt.py 吞异常后的假报错 "No module named 'PyQt5'" 掩盖。
           DEBIAN_FRONTEND=noninteractive apt-get install -y \
             python3 python3-pip xvfb file \
             libgl1 libegl1 libglib2.0-0 libxkbcommon0 libxkbcommon-x11-0 \
-            libdbus-1-3 libfontconfig1 \
+            libdbus-1-3 libfontconfig1 libdouble-conversion3 \
+            libgssapi-krb5-2 libkrb5-3 \
             libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
             libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
             libxcb-xkb1 libxcb-sync1 libxcb-xfixes0 libxcb-shm0
