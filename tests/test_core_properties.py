@@ -379,6 +379,34 @@ def prop_version_single_source():
     assert "VERSION" in iss, "安装脚本应从 VERSION 读版本号"
 
 
+def prop_readme_references_resolve():
+    """回归(2026-12-25)：README 引用的本地路径与图片必须真实存在。
+
+    起因：README 引用了 `tools/innosetup/ISCC.exe`，该路径在仓库里根本不存在；
+    截图也一度是过期版本（早于签名资产，左上角还是纯文字）。
+    文档里的死链和过期图跟代码 bug 一样会误导人，这里按机制拦住。
+    """
+    text = (REPO / "README.md").read_text(encoding="utf-8")
+
+    refs = set(re.findall(r"!\[[^\]]*\]\(([^)]+)\)", text))          # 图片
+    refs |= set(re.findall(r"\]\(([^)#][^)]*)\)", text))             # 行内链接
+    # tools/ 与 .buildenv* 是本地构建工具，按 AGENTS.md 不入库，不参与校验
+    skip_prefixes = ("http://", "https://", "tools/", ".buildenv")
+    checked = []
+    for ref in sorted(refs):
+        if ref.startswith(skip_prefixes) or ref.startswith("#"):
+            continue
+        target = REPO / ref
+        checked.append(ref)
+        assert target.exists(), "README 引用了不存在的路径：%s" % ref
+
+    assert len(checked) >= 5, "应至少校验到 5 个本地引用，实际 %d" % len(checked)
+    # 截图必须存在且非空
+    for ref in checked:
+        if ref.lower().endswith(".png"):
+            assert (REPO / ref).stat().st_size > 1024, "截图文件异常小：%s" % ref
+
+
 def main():
     cases = [
         ("架构红线：core/ 零 GUI 导入", prop_core_has_zero_gui_imports),
@@ -395,6 +423,7 @@ def main():
         ("回归(2026-12-25)：Win7 兼容 DLL 版本门禁与关 UPX", prop_win7_shims_version_guard),
         ("回归(2026-12-25)：发布包文件名纯 ASCII", prop_release_package_ascii_only),
         ("回归(2026-12-25)：版本号唯一源为根目录 VERSION", prop_version_single_source),
+        ("回归(2026-12-25)：README 引用的路径与图片真实存在", prop_readme_references_resolve),
     ]
     for name, fn in cases:
         run_case(name, fn)

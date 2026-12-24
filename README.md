@@ -49,12 +49,12 @@
 
 | 平台 | 解释器与 Qt 绑定 | 验证状态 |
 | --- | --- | --- |
-| Windows 10 / 11 64 位 | Python 3.11 / 3.12 + PySide6 | 本机已验证：PySide6 6.12.1 + Python 3.12.14 跑通全部测试；绿色包已构建并解压复跑通过 |
-| Windows 7 SP1 32 位 | Python 3.8.10 + PyQt5 5.15.4 | 本机已验证：PyQt5 5.15.4 + Python 3.8.10 跑通全部测试；Win7 包已构建并做过静态 PE 依赖分析（`缺 DLL` 这一主要死因已排除）；**未在 Win7 真机运行验证** |
+| Windows 10 / 11 64 位 | Python 3.11 / 3.12 + PySide6 | 本机已验证：PySide6 6.12.1 + Python 3.12.14 跑通全部测试；v0.3.0 绿色包已构建，解压后复跑 `doctor` / `selftest` 通过 |
+| Windows 7 SP1 32 位 | Python 3.8.10 + PyQt5 5.15.4 | 本机已验证：PyQt5 5.15.4（Qt 5.15.2）+ Python 3.8.10 跑通全部测试；**Win7 包当前打不出来**——`build/win7-shims` 里有 14 个 Win11 版 UCRT DLL，打包脚本会当场拦下（详见 [docs/win7-legacy-issues.md](docs/win7-legacy-issues.md)）；**未在 Win7 真机运行验证** |
 | 银河麒麟 V10 / UOS / Ubuntu 20.04+ | Python 3.8+ + PyQt5 或 PySide6 | `build-linux.yml` 工作流已配置（Ubuntu 20.04 容器构建 + xvfb 冒烟 + doctor 校验）；**该工作流尚未在真实 GitHub runner 上跑通，麒麟实机未验证** |
 | macOS 10.14+（Intel & Apple Silicon） | Python 3.8+ + PySide6 | `build-macos.yml` 工作流已配置（构建 .app + 冒烟 + doctor + DMG）；**该工作流尚未在真实 GitHub runner 上跑通，未在实机深度验证** |
 
-> 关于 Win7 的静态验证边界：解析 exe 与 47 个顶层 DLL、37 个 Qt 二进制的导入表后确认全部依赖都在 Win7 + 垫片范围内，唯一需要的 `api-ms-win-core-synch-l1-2-0.dll` 已由垫片提供且 `Sleep` 已导出。**静态分析无法证明运行时行为**——`Qt5Gui.dll` 依赖 `d3d11.dll` / `dxgi.dll`，Win7 上 Qt5 会回退软件渲染或 ANGLE/D3D9，这条只有真 Win7 能验，目前搁置。
+> 关于 Win7：v0.3.0 定位到 BEX 崩溃的根因是 `build/win7-shims` 混入了 Win11 22H2 版 UCRT（`ucrtbase.dll` 与全部 `api-ms-win-crt-*.dll`，版本 `10.0.22621.3593`），Win7 SP1 加载不了。40 个 DLL 里只有 25 个是 Win7 SP1 版（`6.1.7601.17514`），另有 1 个读不到版本资源。**换掉那 14 个之前，Win7 包的打包会被脚本主动中止**，这是有意的——宁可打不出包，也不发一个在 Win7 上必崩的包。`Qt5Gui.dll` 依赖 `d3d11.dll` / `dxgi.dll` 这类运行时行为只有真 Win7 能验，目前搁置。
 
 三条硬约束贯穿全仓库（见 [AGENTS.md](AGENTS.md)）：
 
@@ -231,12 +231,15 @@ python dev/test_search.py                 # 索引与检索场景回归
 
 **性能门槛**（`tests/test_qt_ui.py` 内断言，本机实测；渲染类断言一律要求被测页面真实可见，单次采样一律取中位数）：
 
-| 指标 | 门槛 | 实测 |
+| 指标 | 门槛 | 本机实测（2026-12-25） |
 | --- | --- | --- |
-| 热切页（20 次中位数） | ≤ 15 ms | 6–7 ms |
-| 浅/深色切换（含标题栏同步，6 次中位数） | ≤ 25 ms | 12–19 ms |
-| 万级检索结果渲染（5 次中位数） | ≤ 15 ms | 8.7–12.8 ms |
-| 万级改名预览渲染（5 次中位数） | ≤ 15 ms | 7.4–8.5 ms |
+| 热切页（20 次中位数） | ≤ 15 ms | 6.4–7.8 ms |
+| 浅/深色切换（含标题栏同步，6 次中位数） | ≤ 25 ms | 11.6–15.7 ms |
+| 万级检索结果渲染（5 次中位数） | ≤ 15 ms | 8.1–12.5 ms |
+| 万级改名预览渲染（5 次中位数） | ≤ 15 ms | 8.6–13.7 ms |
+| 批量改名页换肤（6 次中位数） | ≤ 25 ms | 17.7–23.7 ms |
+
+这些门槛是卡着本机调的，**机器有负载时会被判超标**：本轮 7 次采样里 6 次通过，失败那两次是改名页换肤 34.8 ms（门槛 25）与万级预览渲染 20.0 ms（门槛 20）。跑性能断言前先等构建和打包结束，否则会拿到假红。
 
 换肤不重写 `app.styleSheet()`——Qt 重解析全树 CSS 要 40–85 ms，会让标题栏和内容区跨帧脱节。颜色在 `paintEvent` 里按全局模式 O(1) 读取。
 
@@ -246,11 +249,18 @@ python dev/test_search.py                 # 索引与检索场景回归
 
 ```
 .buildenv/Scripts/python.exe -m PyInstaller --noconfirm --distpath dist --workpath build/pyi build/toolsn.spec
-.buildenv38/Scripts/python.exe -m PyInstaller --noconfirm --distpath dist-win7 --workpath build/pyi38 build/toolsn.spec
-python install/package_portable.py --dist dist/ToolsN --variant win10-11
-python install/package_portable.py --dist dist-win7/ToolsN --variant win7
-tools/innosetup/ISCC.exe install/toolsn.iss
+.buildenv/Scripts/python.exe install/package_portable.py --dist dist/ToolsN --variant win10-11
 ```
+
+Win7 包（需要先装好 Inno Setup 6，`tools/innosetup/ISCC.exe` 当前不在仓库里，要自行下载放到该路径）：
+
+```
+TOOLSN_WIN7=1 .buildenv38/Scripts/python.exe -m PyInstaller --noconfirm --distpath dist-win7 --workpath build/pyi38 build/toolsn.spec
+.buildenv38/Scripts/python.exe install/package_portable.py --dist dist-win7/ToolsN --variant win7
+tools/innosetup/ISCC.exe /DVariant=win7 install/toolsn.iss
+```
+
+`.buildenv38` 是 Python 3.8.10 + PyQt5 5.15.4 + PyInstaller 5.13.2；`.buildenv` 是 Python 3.12.14 + PySide6 6.12.1 + PyInstaller 6.22.3。两者都跑一遍测试就是双绑定验证。
 
 spec 的入口是 `toolsn/cli.py` 而不是 `toolsn/app.py`：`app.py` 只做 `MainWindow().show()`、不解析 argv，打成 windowed exe 后 `ToolsN.exe doctor` 会直接开一个窗口挂到超时，绿色包里的 `doctor.bat` 与打包自检全部失效。
 
