@@ -19,6 +19,7 @@ import ast
 import atexit
 import os
 import random
+import re
 import shutil
 import struct
 import subprocess
@@ -354,6 +355,30 @@ def prop_release_package_ascii_only():
     assert "isascii()" in packer, "make_zip 缺少非 ASCII 路径断言"
 
 
+def prop_version_single_source():
+    """回归(2026-12-25)：版本号唯一源是根目录 VERSION，仓库里不留第二处硬编码。
+
+    以前 build/version_info.txt 手写一份版本号，漏改一边就打出版本号对不上的包。
+    现在 spec 按 VERSION 现生成；这里锁死「没有手写版本文件」与「spec 读 VERSION」。
+    """
+    version = (REPO / "VERSION").read_text(encoding="utf-8").strip()
+    assert version, "VERSION 不能为空"
+    assert re.match(r"^\d+\.\d+\.\d+$", version), "版本号格式应为 x.y.z：%s" % version
+
+    assert not (REPO / "build" / "version_info.txt").exists(), \
+        "不应再有手写的 build/version_info.txt（版本号唯一源是 VERSION）"
+
+    spec = (REPO / "build" / "toolsn.spec").read_text(encoding="utf-8")
+    assert "_write_version_resource" in spec, "spec 应按 VERSION 生成版本资源"
+    assert "'VERSION'" in spec, "spec 应读取根目录 VERSION"
+
+    # 打包脚本与安装脚本都不得写死版本号
+    packer = (REPO / "install" / "package_portable.py").read_text(encoding="utf-8")
+    assert "_default_version" in packer, "打包脚本应从 VERSION 读版本号"
+    iss = (REPO / "install" / "toolsn.iss").read_text(encoding="utf-8")
+    assert "VERSION" in iss, "安装脚本应从 VERSION 读版本号"
+
+
 def main():
     cases = [
         ("架构红线：core/ 零 GUI 导入", prop_core_has_zero_gui_imports),
@@ -369,6 +394,7 @@ def main():
         ("回归(2026-12-25)：Store 公开方法名与页面调用一致", prop_store_public_api_matches_callers),
         ("回归(2026-12-25)：Win7 兼容 DLL 版本门禁与关 UPX", prop_win7_shims_version_guard),
         ("回归(2026-12-25)：发布包文件名纯 ASCII", prop_release_package_ascii_only),
+        ("回归(2026-12-25)：版本号唯一源为根目录 VERSION", prop_version_single_source),
     ]
     for name, fn in cases:
         run_case(name, fn)

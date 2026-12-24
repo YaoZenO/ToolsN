@@ -64,9 +64,61 @@ a.datas = [
 
 pyz = PYZ(a.pure, a.zipped_data, cipher=None)
 
+
+def _write_version_resource():
+    """按根目录 VERSION 生成 exe 的版本资源文件。
+
+    版本号唯一源是根目录 VERSION（见 AGENTS.md）。以前这里指向一份手写的
+    build/version_info.txt，版本号在两处各写一遍，漏改一边就打出版本号对不上的包。
+    现在每次构建按 VERSION 现生成，不留第二处硬编码。
+    """
+    ver_path = os.path.join(ROOT, 'VERSION')
+    with open(ver_path, 'r', encoding='utf-8') as fh:
+        raw = fh.read().strip()
+    if not raw:
+        raise SystemExit('VERSION 文件为空：%s' % ver_path)
+    nums = [int(x) for x in raw.split('.')]
+    while len(nums) < 4:
+        nums.append(0)
+    quad = tuple(nums[:4])
+    out_dir = os.path.join(SPECPATH, 'pyi')
+    os.makedirs(out_dir, exist_ok=True)
+    out_path = os.path.join(out_dir, 'version_info.generated.txt')
+    with open(out_path, 'w', encoding='utf-8') as fh:
+        fh.write(
+            "VSVersionInfo(\n"
+            "  ffi=FixedFileInfo(\n"
+            "    filevers=%r,\n"
+            "    prodvers=%r,\n"
+            "    mask=0x3f,\n"
+            "    flags=0x0,\n"
+            "    OS=0x40004,\n"
+            "    fileType=0x1,\n"
+            "    subtype=0x0,\n"
+            "    date=(0, 0)\n"
+            "  ),\n"
+            "  kids=[\n"
+            "    StringFileInfo([\n"
+            "      StringTable(\n"
+            "        u'080404b0',\n"
+            "        [StringStruct(u'CompanyName', u''),\n"
+            "         StringStruct(u'FileDescription', u'ToolsN - 本地工具箱（检索 / 外观 / 批量改名）'),\n"
+            "         StringStruct(u'FileVersion', u'%s'),\n"
+            "         StringStruct(u'InternalName', u'ToolsN'),\n"
+            "         StringStruct(u'LegalCopyright', u''),\n"
+            "         StringStruct(u'OriginalFilename', u'ToolsN.exe'),\n"
+            "         StringStruct(u'ProductName', u'ToolsN'),\n"
+            "         StringStruct(u'ProductVersion', u'%s')])\n"
+            "    ]),\n"
+            "    VarFileInfo([VarStruct(u'Translation', [2052, 1200])])\n"
+            "  ]\n"
+            ")\n" % (quad, quad, raw, raw))
+    return out_path
+
+
 exe_kwargs = {}
 if IS_WIN:
-    exe_kwargs['version'] = os.path.join(SPECPATH, 'version_info.txt')
+    exe_kwargs['version'] = _write_version_resource()
     exe_kwargs['icon'] = [os.path.join(SPECPATH, 'app.ico')]
 elif IS_MAC:
     icns = os.path.join(SPECPATH, 'app.icns')

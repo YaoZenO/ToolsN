@@ -4,13 +4,21 @@
 
 当前内置四个页面：**本地全文检索**、**系统外观**、**设置**、**批量改名**。
 
-这个名字换过三次：`FileSearch` → `yytools` → `YaoKit` → `ToolsN`。源码、安装目录、索引库路径、打包与 CI 配置都已统一为 `ToolsN`；**已发布的发行包（v0.1.0 / v0.1.1 / v0.2.0）里的可执行文件与压缩包文件名仍是旧名**，要拿到 `ToolsN.exe` 需要按本文「开发」一节重新打包。
+这个名字换过三次：`FileSearch` → `yytools` → `YaoKit` → `ToolsN`。源码、安装目录、索引库路径、打包与 CI 配置都已统一为 `ToolsN`；**v0.3.0 起发行的包内可执行文件与压缩包文件名都已是 `ToolsN`**，此前发布的 v0.1.0 / v0.1.1 / v0.2.0 仍是旧名。
 
 改名做了三处向后兼容，老用户升级不会丢东西：
 
 - **数据目录**：旧的 `%LOCALAPPDATA%\YaoKit`（以及更早的 `yytools` / `FileSearch`）在首次启动时自动改名为 `ToolsN`，索引库与设置原样保留。
 - **环境变量**：`TOOLSN_DATA_DIR` 优先，仍认旧的 `YAOKIT_DATA_DIR`。
 - **临时文件**：批量改名用的两阶段中转临时名前缀改为 `.toolsn.`，扫描与清理同时认旧的 `.yaokit.`，上一版崩溃留下的孤儿文件不会被当成你的资料。
+
+## v0.3.0 变化
+
+- **新增「日期文件夹自动校正」**：登记一个根目录后，每次打开 ToolsN 会检查它下面以 8 位日期开头的文件夹（如 `20261224`、`20261224_项目资料`）。里面有了更新的文件，名字里的日期段会自动跟上，后缀原样保留。命令行 `ToolsN.exe datefolders [--dry-run] [根目录...]` 可单独跑。
+- **修复索引误删**：目录名含 `_` 或 `%` 时，移除某个索引文件夹会连带删掉名字相近的其它目录的条目。
+- **修复多处功能失效**：「清空索引」按钮抛异常、「移除索引」静默无效、索引完成后界面卡在「正在建立索引…」、跨盘符批量改名卡在「正在重命名…」。
+- **Win7 崩溃根因定位**：`build/win7-shims` 里混入了 14 个 Win11 版 UCRT DLL，Win7 SP1 无法加载。打包脚本现在逐个校验 DLL 版本，不合格直接中止。
+- **发布包文件名改纯 ASCII**：`README.txt` / `doctor.bat`，Win7 自带解压不再出现乱码文件名。
 
 ![本地全文检索](docs/screenshots/search-light.png)
 
@@ -57,7 +65,7 @@
 
 到 [Releases](https://github.com/YaoZenO/ToolsN/releases/latest) 下载。发行版已内置运行环境，不需要另装 Python。
 
-注意：改名发生在 v0.2.0 发布之后，**现有发行包里的可执行文件仍叫 `YaoKit.exe` / `WindowsTools.exe`**，压缩包文件名也带旧名。功能上与当前源码一致，只是名字没跟上；要 `ToolsN.exe` 请从源码构建。
+v0.3.0 及之后的包内可执行文件是 `ToolsN.exe`，压缩包名也是 `ToolsN-<版本>-<平台>-portable.zip`。v0.2.0 及更早的包内可执行文件仍叫 `YaoKit.exe` / `WindowsTools.exe`，压缩包文件名也带旧名——功能上与当前源码一致，只是名字没跟上。
 
 **方式二：从源码运行**
 
@@ -81,7 +89,7 @@ git clone https://github.com/YaoZenO/ToolsN.git
 | --- | --- | --- | --- |
 | 文件检索 | 按文件名、文件夹名、正文检索（Word / Excel / PPT / PDF / WPS / 纯文本），递归所有子目录 | `Ctrl+1` | `toolsn/pages/search.py` |
 | 系统外观 | 切换 Windows / macOS 全局深浅色，带实时迷你预览 | `Ctrl+2` | `toolsn/pages/appearance.py` |
-| 设置 | 索引库位置、占用、打开所在文件夹、清空索引 | `Ctrl+3` | `toolsn/pages/settings.py` |
+| 设置 | 索引库位置、占用、打开所在文件夹、清空索引；登记日期文件夹根目录 | `Ctrl+3` | `toolsn/pages/settings.py` |
 | 批量改名 | 预览后批量重命名，每批落盘可撤销 | `Ctrl+4` | `toolsn/pages/rename.py` |
 
 `Ctrl+F` 回到检索框，`F5` 更新索引，`Esc` 清空搜索。
@@ -142,6 +150,30 @@ powershell -File scripts\theme-switcher\ThemeSwitch.ps1 -Mode light|dark|status
 
 本期不做：文件夹改名、EXIF 拍摄时间、规则预设、导出失败清单、规则链自由排序。完整方案见 [docs/批量重命名-需求与实现方案-20261205.md](docs/批量重命名-需求与实现方案-20261205.md)。
 
+### 日期文件夹自动校正
+
+靠日期命名的文件夹（`20261224`、`20261224_项目资料`）在往里加了新文件或改过旧文件之后，名字里的日期就过期了。这个功能让文件夹自己跟上：**每次打开 ToolsN 时校正一次，不常驻后台。**
+
+1. 在「设置」页的「日期文件夹」卡片里点「添加根目录」，登记一个根目录。只扫根目录的直接下层，嵌套的日期文件夹需要单独登记内层根目录。
+2. 之后每次启动，程序检查这些根目录下名字以 8 位真实日期开头的文件夹，按内部文件（递归含子目录）的最新修改时间校正日期段。
+
+规则：
+
+- 只改日期段，后缀原样保留；非日期开头、非法日期（`20261340` 这类）一律不碰。
+- 只按天比较，同一天内反复修改不触发改名。
+- 只在内容日期**晚于**名字日期时才改，不回退——预先建好的未来日期文件夹不受影响。
+- 空文件夹跳过；隐藏文件与符号链接不参与计算。
+- 目标名已存在、或文件夹里有文件被占用改不动时，跳过并留待下次启动再试，**绝不覆盖**。
+- 改名后自动同步检索索引里的路径。
+
+命令行单独跑：
+
+```
+ToolsN.exe datefolders                      用设置页登记的根目录
+ToolsN.exe datefolders --dry-run            只列出会改哪些，不实际改名
+ToolsN.exe datefolders D:\资料 E:\文档       临时指定根目录
+```
+
 ## 目录结构
 
 ```
@@ -180,6 +212,7 @@ ToolsN/
 python tests/test_core_properties.py      # 历史 Bug 回归与核心属性测试
 python tests/test_rename_props.py         # 批量重命名引擎属性测试
 python tests/test_rename_select.py        # 勾选与扩展名筛选属性测试
+python tests/test_date_folders.py         # 日期文件夹自动校正属性测试
 python tests/test_qt_ui.py                # Qt 界面回归、架构红线、性能门槛
 python dev/test_search.py                 # 索引与检索场景回归
 ```
@@ -209,9 +242,13 @@ python install/package_portable.py --dist dist-win7/ToolsN --variant win7
 tools/innosetup/ISCC.exe install/toolsn.iss
 ```
 
-spec 的入口是 `toolsn/cli.py` 而不是 `toolsn/app.py`：`app.py` 只做 `MainWindow().show()`、不解析 argv，打成 windowed exe 后 `ToolsN.exe doctor` 会直接开一个窗口挂到超时，绿色包里的 `诊断.bat` 与打包自检全部失效。
+spec 的入口是 `toolsn/cli.py` 而不是 `toolsn/app.py`：`app.py` 只做 `MainWindow().show()`、不解析 argv，打成 windowed exe 后 `ToolsN.exe doctor` 会直接开一个窗口挂到超时，绿色包里的 `doctor.bat` 与打包自检全部失效。
 
-`package_portable.py` 会校验组件（含 Qt 运行库与 `platforms` 插件）、内置使用说明与诊断脚本、跑一遍 `doctor` 与 `selftest`，再把成品 zip 解到临时目录复跑一次；任何一步不过就中止，不会留下半成品包。
+exe 的版本资源由 spec 按根目录 `VERSION` 现生成（写到 `build/pyi/version_info.generated.txt`），不存在第二处版本号硬编码。
+
+打 Win7 包时加环境变量 `TOOLSN_WIN7=1`，spec 会关掉 UPX（UPX 压缩过的 32 位程序在 Win7 SP1 上与 DEP 叠加是 BEX 类崩溃的常见诱因）。
+
+`package_portable.py` 会校验组件（含 Qt 运行库与 `platforms` 插件）、内置使用说明与诊断脚本、跑一遍 `doctor` 与 `selftest`，再把成品 zip 解到临时目录复跑一次；任何一步不过就中止，不会留下半成品包。Win7 变体额外逐个校验 `build/win7-shims` 里每个 DLL 的 PE 版本资源，`FileVersion` 不是 `6.1.*`（Win7 SP1）的直接拒绝入包；包内出现非 ASCII 路径同样中止。
 
 版本号统一由根目录 `VERSION` 文件管理。
 

@@ -3,28 +3,26 @@
 import os
 import re
 import sqlite3
-import subprocess
 import threading
 import time
 from pathlib import Path
 
 from toolsn.paths import (
-    DB_PATH, IS_MACOS, IS_WINDOWS, KIND_DIR, KIND_FILE, SCHEMA_VERSION,
+    DB_PATH, IS_MACOS, KIND_DIR, KIND_FILE, SCHEMA_VERSION,
 )
 from toolsn.core.extractors import (
     MAX_FILE_SIZE, SUPPORTED_EXTS, build_match_expression, extract_text,
     is_searchable_dir, tokenize,
 )
+from toolsn.core.store_helpers import (  # noqa: F401  再导出，页面导入路径不变
+    dir_summary, escape_like, like_pattern, open_path, plain_snippet, reveal_path,
+)
 
-
-def _escape_like(text):
-    """转义 LIKE 模式里的 \\ % _，必须配合 SQL 里的 ESCAPE '\\' 使用。
-
-    不转义的话，目录名里的 _ 与 % 会被当成通配符：移除 `a_b` 这个索引文件夹时，
-    `aXb` 下的文档会一起被删掉（已实测复现）。
-    """
-    return (str(text).replace("\\", "\\\\").replace("%", "\\%")
-            .replace("_", "\\_"))
+# 模块内沿用旧名字，避免大范围改调用点
+_escape_like = escape_like
+_like_pattern = like_pattern
+_plain_snippet = plain_snippet
+_dir_summary = dir_summary
 
 
 class Store:
@@ -534,112 +532,3 @@ class Store:
             except Exception:
                 pass
             return -1
-
-def _like_pattern(term):
-    """把用户输入包成 LIKE 模式，顺便转义 % 与 _。
-
-    不转义的话，搜「100%」会把 % 当通配符，搜「a_b」会连 aXb 一起命中。
-    """
-    return "%" + _escape_like(term) + "%"
-
-
-def _plain_snippet(body, query, radius=36):
-    lowered = body.lower()
-    terms = [term for term in query.lower().split() if term]
-    if not terms:
-        terms = [query.lower()]
-    anchor = -1
-    anchor_term = terms[0]
-    for term in terms:
-        position = lowered.find(term)
-        if position >= 0:
-            anchor = position
-            anchor_term = term
-            break
-    if anchor < 0:
-        return body[:110].replace("\n", " ")
-
-    start = max(0, anchor - radius)
-    end = min(len(body), anchor + len(anchor_term) + radius)
-    window = body[start:end].replace("\n", " ")
-    window_lower = window.lower()
-    marks = []
-    for term in terms:
-        cursor = 0
-        while True:
-            found = window_lower.find(term, cursor)
-            if found < 0:
-                break
-            marks.append((found, found + len(term)))
-            cursor = found + len(term)
-    if not marks:
-        return window
-    marks.sort()
-    merged = []
-    for begin, finish in marks:
-        if merged and begin <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], finish))
-        else:
-            merged.append((begin, finish))
-    pieces = []
-    cursor = 0
-    for begin, finish in merged:
-        pieces.append(window[cursor:begin])
-        pieces.append("[[" + window[begin:finish] + "]]")
-        cursor = finish
-    pieces.append(window[cursor:])
-    return "".join(pieces)
-
-
-def _dir_summary(path):
-    """预览面板里给文件夹一行"装着什么"，读不到就直说读不到。"""
-    try:
-        entries = list(os.scandir(str(path)))
-    except OSError:
-        return u"无法读取（可能已删除或没有权限）"
-    folders = files = 0
-    for entry in entries:
-        try:
-            if entry.is_dir():
-                folders += 1
-            else:
-                files += 1
-        except OSError:
-            continue
-    total = folders + files
-    if total == 0:
-        return u"空文件夹"
-    return u"%d 个子文件夹、%d 个文件，共 %d 项" % (folders, files, total)
-
-
-def open_path(path):
-    """用系统默认程序打开文件。Windows 用 startfile，Linux 用 xdg-open。"""
-    target = str(path)
-    try:
-        if IS_WINDOWS:
-            os.startfile(target)
-        else:
-            subprocess.Popen(["xdg-open", target],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return True
-    except Exception:
-        return False
-
-
-def reveal_path(path):
-    """在文件管理器里定位文件。
-
-    Windows 用 explorer /select；Linux 没有统一的“选中某个文件”接口，
-    退一步打开所在目录——这仍然比直接打开文件更有用。
-    """
-    target = Path(path)
-    try:
-        if IS_WINDOWS:
-            subprocess.Popen(["explorer", "/select,", str(target)])
-        else:
-            folder = target.parent if target.parent.exists() else Path.home()
-            subprocess.Popen(["xdg-open", str(folder)],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return True
-    except Exception:
-        return False
