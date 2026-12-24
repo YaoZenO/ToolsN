@@ -463,6 +463,50 @@ class Store:
                 pass
             return -1
 
+    def update_path_prefix(self, old_prefix, new_prefix):
+        """文件夹改名后同步索引：docs 与 folders 里以 old_prefix 开头的路径整体换前缀。
+
+        只认「恰好等于」或「old_prefix + 分隔符开头」两种，避免把同前缀的
+        兄弟目录（20261224 与 20261224备份）误改。失败时打 needs_reindex 标记。
+        """
+        old = str(old_prefix).rstrip("/\\")
+        new = str(new_prefix).rstrip("/\\")
+        if not old or old == new:
+            return 0
+        changed = 0
+        try:
+            with self.lock, self.conn:
+                for table in ("docs", "folders"):
+                    rows = self.conn.execute(
+                        "SELECT id, path FROM %s WHERE path = ? OR path LIKE ? OR path LIKE ?"
+                        % table,
+                        (old, old + "/%", old + "\\%")).fetchall()
+                    for row_id, path in rows:
+                        if path == old:
+                            target = new
+                        elif path.startswith(old + "/") or path.startswith(old + "\\"):
+                            target = new + path[len(old):]
+                        else:
+                            continue
+                        if table == "docs":
+                            self.conn.execute(
+                                "UPDATE docs SET path = ?, name = ? WHERE id = ?",
+                                (target, Path(target).name.lower(), row_id))
+                        else:
+                            self.conn.execute(
+                                "UPDATE folders SET path = ? WHERE id = ?",
+                                (target, row_id))
+                        changed += 1
+            return changed
+        except Exception:
+            try:
+                with self.lock, self.conn:
+                    self.conn.execute(
+                        "INSERT OR REPLACE INTO meta(key, value) VALUES('needs_reindex', '1')")
+            except Exception:
+                pass
+            return -1
+
 def _like_pattern(term):
     """把用户输入包成 LIKE 模式，顺便转义 % 与 _。
 

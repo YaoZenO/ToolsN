@@ -1,7 +1,10 @@
 # -*- coding: utf-8 -*-
 """设置页：820px 主栏（索引库路径/占用/清理 + 关于 2×2 网格 + 平台落款，零 QSS 重解析）。"""
 from toolsn.core.store import open_path
-from toolsn.paths import APP_NAME, APP_VERSION, ICONS_DIR, IS_MACOS, IS_WINDOWS, human_size
+from toolsn.paths import (
+    APP_NAME, APP_VERSION, ICONS_DIR, IS_MACOS, IS_WINDOWS, human_size,
+    load_settings, save_setting,
+)
 from toolsn.ui.qt import KEEP_ASPECT, SMOOTH_TRANSFORM, QtGui, QtWidgets, Signal
 from toolsn.ui.theme import current_palette
 from toolsn.ui.widgets import ActionButton, Card, InfoHint, ThemedBox, ThemedLabel, tinted_pixmap
@@ -95,6 +98,40 @@ class SettingsPage(QtWidgets.QWidget):
         col.addWidget(self.db_card)
         col.addSpacing(16)
 
+        self.date_card = Card(col_widget)
+        date_lay = QtWidgets.QVBoxLayout(self.date_card)
+        date_lay.setContentsMargins(20, 20, 20, 23)
+        date_lay.setSpacing(0)
+        date_top = QtWidgets.QHBoxLayout()
+        date_top.addWidget(ThemedLabel(u"日期文件夹", "CardTitle", self.date_card))
+        date_top.addStretch(1)
+        date_lay.addLayout(date_top)
+        date_lay.addSpacing(8)
+        date_note = ThemedLabel(
+            u"登记一个根目录后，每次打开 ToolsN 会检查它下面以日期开头的文件夹"
+            u"（如 20261224、20261224_项目资料）：里面有了更新的文件，"
+            u"名字里的日期会自动跟上，后面的名字不动。",
+            "SmallMuted", self.date_card)
+        date_note.setWordWrap(True)
+        date_lay.addWidget(date_note)
+        date_lay.addSpacing(12)
+        self.date_roots_lbl = ThemedLabel("", "MonoPath", self.date_card)
+        self.date_roots_lbl.setWordWrap(True)
+        date_lay.addWidget(self.date_roots_lbl)
+        date_lay.addSpacing(12)
+        date_btns = QtWidgets.QHBoxLayout()
+        date_btns.setSpacing(8)
+        self.btn_add_root = ActionButton(u"添加根目录", kind="secondary", parent=self.date_card)
+        self.btn_add_root.clicked.connect(self._add_date_root)
+        self.btn_clear_roots = ActionButton(u"清空登记", kind="ghost_row", parent=self.date_card)
+        self.btn_clear_roots.clicked.connect(self._clear_date_roots)
+        date_btns.addWidget(self.btn_add_root)
+        date_btns.addWidget(self.btn_clear_roots)
+        date_btns.addStretch(1)
+        date_lay.addLayout(date_btns)
+        col.addWidget(self.date_card)
+        col.addSpacing(16)
+
         self.about_card = Card(col_widget)
         ab_lay = QtWidgets.QVBoxLayout(self.about_card)
         ab_lay.setContentsMargins(20, 20, 20, 23)
@@ -158,6 +195,24 @@ class SettingsPage(QtWidgets.QWidget):
         st = self.store.stats()
         self.meta_lbl.setText(u"%d 篇文档 · %s" % (st["documents"], human_size(st["db_bytes"])))
         self.path_lbl.setText(str(self.store.db_path))
+        roots = load_settings().get("date_folder_roots") or []
+        self.date_roots_lbl.setText(
+            u"\n".join(roots) if roots else u"尚未登记，自动校正不会运行。")
+
+    def _add_date_root(self):
+        chosen = QtWidgets.QFileDialog.getExistingDirectory(
+            self, u"选择日期文件夹所在的根目录")
+        if not chosen:
+            return
+        roots = list(load_settings().get("date_folder_roots") or [])
+        if chosen not in roots:
+            roots.append(chosen)
+            save_setting("date_folder_roots", roots)
+        self.refresh()
+
+    def _clear_date_roots(self):
+        save_setting("date_folder_roots", [])
+        self.refresh()
 
     def apply_mode(self, mode):
         pal = current_palette()

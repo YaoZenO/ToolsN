@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """ToolsN Qt 主窗口：原生系统标题栏（Win11 DWM 同帧同步）+ 零 QSS 重解析极速换肤（<= 5ms）。"""
+from toolsn.core.date_folders import correct_date_folders
 from toolsn.core.store import Store
 from toolsn.pages.appearance import AppearancePage
 from toolsn.pages.rename import RenamePage
@@ -68,6 +69,20 @@ class MainWindow(QtWidgets.QMainWindow):
         self.apply_mode(self.mode, persist=False)
         self.show_page("search")
         QtCore.QTimer.singleShot(0, prewarm_theme_assets)
+        # 打开软件时校正日期文件夹：窗口先出来，校正在事件循环空闲时跑，
+        # 不阻塞首帧；没登记根目录时 correct 直接空转返回。
+        QtCore.QTimer.singleShot(300, self._correct_date_folders)
+
+    def _correct_date_folders(self):
+        roots = load_settings().get("date_folder_roots") or []
+        if not roots:
+            return
+        try:
+            done, _skipped = correct_date_folders(roots)
+        except Exception:
+            return
+        for src, dst in done:
+            self.store.update_path_prefix(src, dst)
 
     def _build_ui(self):
         root = ThemedBox(kind="root", parent=self)
