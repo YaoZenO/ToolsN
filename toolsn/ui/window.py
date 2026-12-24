@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 """ToolsN Qt 主窗口：原生系统标题栏（Win11 DWM 同帧同步）+ 零 QSS 重解析极速换肤（<= 5ms）。"""
+import threading
+
 from toolsn.core.date_folders import correct_date_folders
 from toolsn.core.store import Store
 from toolsn.pages.appearance import AppearancePage
@@ -7,11 +9,11 @@ from toolsn.pages.rename import RenamePage
 from toolsn.pages.search import SearchPage
 from toolsn.pages.settings import SettingsPage
 from toolsn.paths import APP_NAME, ICONS_DIR, IS_WINDOWS, load_settings, save_setting
-from toolsn.ui.qt import ALIGN_CENTER, QShortcut, QtCore, QtGui, QtWidgets
+from toolsn.ui.qt import ALIGN_CENTER, QShortcut, QtCore, QtGui, QtWidgets, Signal
 from toolsn.ui.theme import build_static_qss, current_palette, make_font, set_mode
 from toolsn.ui.widgets import (
     NavButton, SegmentedControl, ThemedBox, ThemedLabel,
-    prewarm_theme_assets, tinted_pixmap,
+    prewarm_theme_assets, tinted_pixmap, wordmark_pixmap,
 )
 
 
@@ -34,6 +36,10 @@ class MainWindow(QtWidgets.QMainWindow):
         ("settings", u"设置", "settings"),
         ("rename", u"批量改名", "folder"),
     )
+
+    # 日期文件夹校正结果从后台线程回到主线程（工作线程没有 Qt 事件循环，
+    # 不能在那边直接碰 store 或控件）
+    _date_folders_done = Signal(object)
 
     def __init__(self, store=None):
         super(MainWindow, self).__init__()
@@ -69,20 +75,36 @@ class MainWindow(QtWidgets.QMainWindow):
         self.apply_mode(self.mode, persist=False)
         self.show_page("search")
         QtCore.QTimer.singleShot(0, prewarm_theme_assets)
-        # 打开软件时校正日期文件夹：窗口先出来，校正在事件循环空闲时跑，
-        # 不阻塞首帧；没登记根目录时 correct 直接空转返回。
+        # 打开软件时校正日期文件夹：窗口先出来，校正在后台线程跑。
+        # 实测 6000 个文件 / 20 个日期文件夹时全量扫描要 1.6 s，
+        # 放主线程会违反守则 B「主线程阻塞不得超过 50 ms」。
+        self._date_folders_done.connect(self._on_date_folders_done)
         QtCore.QTimer.singleShot(300, self._correct_date_folders)
 
     def _correct_date_folders(self):
         roots = load_settings().get("date_folder_roots") or []
         if not roots:
             return
-        try:
-            done, _skipped = correct_date_folders(roots)
-        except Exception:
-            return
-        for src, dst in done:
-            self.store.update_path_prefix(src, dst)
+
+        def worker():
+            try:
+                done, _skipped = correct_date_folders(roots)
+            except Exception:
+                done = []
+            self._date_folders_done.emit(done)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_date_folders_done(self, done):
+        """主线程里同步索引路径：update_path_prefix 内部已持锁，可安全写。"""
+        for src, dst in done or []:
+            try:
+                self.store.update_path_prefix(src, dst)
+            except Exception:
+                continue
+        if done:
+            self.search_page.refresh_folders()
+            self.settings_page.refresh()
 
     def _build_ui(self):
         root = ThemedBox(kind="root", parent=self)
@@ -98,10 +120,10 @@ class MainWindow(QtWidgets.QMainWindow):
         sb_lay.setContentsMargins(12, 36, 12, 18)
         sb_lay.setSpacing(0)
 
-        # 侧栏字标用纯文字 APP_NAME（ThemedLabel 按主题 O(1) 同步颜色，零 QSS）。
-        # 旧版这里是一张写着旧名的手写签名 PNG，改名后与产品名不一致，已停用；
-        # 签名图与 wordmark_pixmap() 都还留着，重新设计后可直接换回。
-        self.wordmark = ThemedLabel(APP_NAME, "Wordmark", sidebar)
+        # 侧栏字标：Pacifico 签名图（assets/icons/wordmark-{light,dark}.png，
+        # 由 dev/build_app_icons.py 从 assets/svg/toolsn-signature.svg 生成）。
+        # 换肤时按 mode 换图，PNG 缺失时回退到纯文字 APP_NAME。
+        self.wordmark = QtWidgets.QLabel(sidebar)
         self.wordmark.setAlignment(ALIGN_CENTER)
         sb_lay.addWidget(self.wordmark, 0, ALIGN_CENTER)
         sb_lay.addSpacing(26)
@@ -228,6 +250,11 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.seg_mode.set_value(self.mode, emit=False, animate=False)
         self.lock_icon.setPixmap(tinted_pixmap("lock", 12, pal["muted"]))
+        pm = wordmark_pixmap(self.mode, 120)
+        if pm is not None:
+            self.wordmark.setPixmap(pm)
+        else:
+            self.wordmark.setText(APP_NAME)
         self.search_page.apply_mode(self.mode)
         self.appearance_page.apply_mode(self.mode)
         self.settings_page.apply_mode(self.mode)

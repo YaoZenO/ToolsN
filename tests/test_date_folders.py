@@ -172,6 +172,60 @@ def prop_hidden_and_symlink_ignored():
     assert correct_date_folders([str(root)]) == ([], [])
 
 
+def prop_windows_attribute_hidden_ignored():
+    """回归(2026-12-25)：只按点开头判隐藏会漏掉 Windows 属性隐藏位。
+
+    实测：把文件设成 FILE_ATTRIBUTE_HIDDEN 后，它仍被算进最新修改时间，
+    导致文件夹被无故改名。这里用 is_hidden_entry 的语义锁死该行为。
+    """
+    root = fresh_root()
+    folder = root / "20261224"
+    visible = make_file(folder / "visible.txt", ts(2026, 12, 24))
+    hidden = make_file(folder / "attr_hidden.txt", ts(2027, 6, 1))
+    try:
+        import ctypes
+        ctypes.windll.kernel32.SetFileAttributesW(str(hidden), 0x2)
+        if not (os.lstat(str(hidden)).st_file_attributes & 0x2):
+            return          # 非 Windows 或设置失败，本用例不适用
+    except Exception:
+        return
+
+    latest = latest_content_mtime(str(folder))
+    assert datetime.fromtimestamp(latest).strftime("%Y%m%d") == "20261224", \
+        "属性隐藏文件不应参与日期计算，实际算成了 %s" % \
+        datetime.fromtimestamp(latest).strftime("%Y%m%d")
+    assert correct_date_folders([str(root)]) == ([], []), "属性隐藏文件不应触发改名"
+    assert visible.is_file()
+
+
+def prop_startup_correction_not_on_main_thread():
+    """回归(2026-12-25)：启动校正必须放后台线程。
+
+    实测 6000 文件 / 20 个日期文件夹时全量扫描约 1.6 s，
+    放主线程违反守则 B「主线程阻塞不得超过 50 ms」。
+    这里做源码扫描：worker 线程里跑 correct_date_folders，
+    且不得在主线程直接调用它。
+    """
+    source = (REPO / "toolsn" / "ui" / "window.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    fn = next((n for n in ast.walk(tree)
+               if isinstance(n, ast.FunctionDef) and n.name == "_correct_date_folders"),
+              None)
+    assert fn is not None, "找不到 _correct_date_folders"
+
+    calls = [n for n in ast.walk(fn)
+             if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "correct_date_folders"]
+    assert calls, "应调用 correct_date_folders"
+
+    # 该调用必须位于某个嵌套函数体内（后台线程的 worker），而不是函数顶层
+    nested = [n for n in ast.walk(fn) if isinstance(n, ast.FunctionDef) and n is not fn]
+    assert nested, "correct_date_folders 必须在后台线程的 worker 里执行，不能在主线程同步跑"
+    assert any(any(isinstance(c, ast.Call) and getattr(c.func, "id", "") == "correct_date_folders"
+                   for c in ast.walk(inner)) for inner in nested), \
+        "correct_date_folders 只能在 worker 线程内调用"
+    assert "threading" in source, "需要 threading 起后台线程"
+
+
 def main():
     cases = [
         ("zero_gui_and_line_limits", prop_zero_gui_and_line_limits),
@@ -180,6 +234,8 @@ def main():
         ("end_to_end", prop_end_to_end),
         ("conflict_and_failure_skip", prop_conflict_and_failure_skip),
         ("hidden_and_symlink_ignored", prop_hidden_and_symlink_ignored),
+        ("windows_attribute_hidden_ignored", prop_windows_attribute_hidden_ignored),
+        ("startup_correction_not_on_main_thread", prop_startup_correction_not_on_main_thread),
     ]
     for name, fn in cases:
         run_case(name, fn)

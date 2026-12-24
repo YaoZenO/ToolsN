@@ -14,6 +14,8 @@ import os
 import re
 from datetime import datetime
 
+from toolsn.core.rename_platform import is_hidden_entry
+
 # 8 位日期打头，后面要么结束、要么跟非数字分隔（避免把 9 位以上数字串误认成日期）
 _DATE_PREFIX = re.compile(r"^(\d{8})(?=$|[^0-9])")
 
@@ -39,6 +41,9 @@ def latest_content_mtime(folder, include_hidden=False):
 
     不跟随符号链接（链接本身也不计入，避免指向外部文件的链接把日期带偏）；
     默认跳过隐藏文件与隐藏目录。单个条目读不到就跳过，不中断整次扫描。
+
+    隐藏判定复用 rename_platform.is_hidden_entry：只看点开头会漏掉 Windows 的
+    属性隐藏位（实测：把文件设成 FILE_ATTRIBUTE_HIDDEN 后仍被算进最新时间）。
     """
     latest = None
     stack = [str(folder)]
@@ -49,7 +54,7 @@ def latest_content_mtime(folder, include_hidden=False):
         except OSError:
             continue
         for entry in entries:
-            if not include_hidden and entry.name.startswith("."):
+            if not include_hidden and is_hidden_entry(entry.name, entry.path):
                 continue
             try:
                 if entry.is_symlink():
