@@ -55,10 +55,12 @@ a = Analysis(
     noarchive=False,
 )
 
-# 双重保险：剔除任何误入 datas 的 svg/ 目录或 .svg 源文件
+# 双重保险：剔除任何误入 datas 的 svg/ 目录、.svg 源文件与 .miora 画布元数据。
+# assets/icons 是整个目录拷进去的，落在里面的设计工具元数据（.miora，内容是
+# wb-media: / miora-canvas 之类）不该进发行包——它既不是运行期资产，也不在仓库里。
 a.datas = [
     item for item in a.datas
-    if not str(item[0]).lower().endswith('.svg')
+    if not str(item[0]).lower().endswith(('.svg', '.miora'))
     and 'svg' not in str(item[0]).replace('\\', '/').lower().split('/')
 ]
 

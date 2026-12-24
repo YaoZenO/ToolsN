@@ -407,6 +407,20 @@ def prop_readme_references_resolve():
             assert (REPO / ref).stat().st_size > 1024, "截图文件异常小：%s" % ref
 
 
+def prop_spec_excludes_non_runtime_assets():
+    """回归(2026-12-25)：spec 必须剔除 .svg 源文件与 .miora 画布元数据。
+
+    assets/icons 是整个目录拷进包的，落在里面的设计工具元数据
+    （logo-light.miora，内容是 wb-media: / miora-canvas）会跟着进发行包，
+    而它既不是运行期资产、也不在仓库里。
+    """
+    spec = (REPO / "build" / "toolsn.spec").read_text(encoding="utf-8")
+    assert "'.miora'" in spec or '".miora"' in spec, "spec 应剔除 .miora"
+    assert "endswith(('.svg', '.miora'))" in spec, \
+        "svg 与 miora 应在同一个 endswith 元组里一起剔除"
+    assert "a.datas = [" in spec, "应保留对 a.datas 的二次过滤"
+
+
 def main():
     cases = [
         ("架构红线：core/ 零 GUI 导入", prop_core_has_zero_gui_imports),
@@ -424,6 +438,7 @@ def main():
         ("回归(2026-12-25)：发布包文件名纯 ASCII", prop_release_package_ascii_only),
         ("回归(2026-12-25)：版本号唯一源为根目录 VERSION", prop_version_single_source),
         ("回归(2026-12-25)：README 引用的路径与图片真实存在", prop_readme_references_resolve),
+        ("回归(2026-12-25)：spec 剔除 svg 源文件与 miora 元数据", prop_spec_excludes_non_runtime_assets),
     ]
     for name, fn in cases:
         run_case(name, fn)
