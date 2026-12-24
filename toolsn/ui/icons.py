@@ -56,11 +56,10 @@ def tinted_icon(name, size, color):
 
 
 def wordmark_pixmap(mode, target_width=168):
-    """读取侧栏手写签名 PNG，快速裁除透明留白后居中缩放到 target_width。
+    """读取侧栏签名 PNG，快速裁除透明留白后居中缩放到 target_width。
 
-    当前侧栏左上角已改用纯文字 APP_NAME（见 ui/window.py），本函数与
-    assets/icons/wordmark-*.png 一并保留：重新设计签名后把 window.py 里
-    的文字标签换回 setPixmap(wordmark_pixmap(...)) 即可恢复。
+    签名图由 dev/build_app_icons.py 从 assets/svg/toolsn-signature.svg 生成；
+    文件缺失时返回 None，调用方回退到纯文字 APP_NAME。
     """
     variant = "dark" if mode == "dark" else "light"
     key = (variant, int(target_width))
@@ -107,12 +106,10 @@ def wordmark_pixmap(mode, target_width=168):
 
 
 def prewarm_theme_assets():
-    """启动后空闲预热浅/深两套高频图标，确保首次点击切换 0 冷启动延迟。
-
-    侧栏字标已改纯文字，不再预热签名 PNG（那两张图当前不参与渲染）。
-    """
+    """启动后空闲预热浅/深两套高频图标与侧栏签名，确保首次点击切换 0 冷启动延迟。"""
     for m in ("light", "dark"):
         pal = get_palette(m)
+        wordmark_pixmap(m, 120)
         for name, sz in (("search", 18), ("search", 17), ("display", 17),
                          ("settings", 17), ("settings", 15), ("lock", 12),
                          ("sun", 14), ("moon", 14), ("plus", 15), ("dots", 15),
