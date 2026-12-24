@@ -37,6 +37,11 @@ build/*
 !build/toolsnProbe.spec
 !build/app.ico
 !build/version_info.txt
+# Win7 兼容 DLL 本体不入库（体积大、来源敏感），但版本清单必须入库：
+# 打包脚本按它逐个校验，混入 Win10/Win11 版 UCRT 会被当场拦下。
+!build/win7-shims/
+build/win7-shims/*
+!build/win7-shims/MANIFEST.json
 
 # 运行期数据（索引库、界面偏好、自检报告）
 index.db

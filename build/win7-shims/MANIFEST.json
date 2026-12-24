@@ -1,0 +1,329 @@
+{
+  "_说明": "Win7 兼容运行库清单。DLL 本体不入库（体积大且来源敏感），入库的是每个 DLL 的名字、SHA256 与版本号：打包脚本按这份清单逐个校验，版本不是 Win7 SP1（6.1.x）的直接拒绝入包。",
+  "合格版本前缀": [
+    "6.1."
+  ],
+  "来源": "api-ms-win-core-*.dll 取自 Windows 7 SP1 x86 系统的 System32（版本 6.1.7601.17514）；UCRT 系列（ucrtbase.dll 与 api-ms-win-crt-*.dll）必须取自 KB2999226 补丁包，不能从 Win10/Win11 的 System32 拷贝——那里的 UCRT 依赖 Win8+ 的 API，在 Win7 SP1 上会以 BEX / _unloaded 形式崩溃。",
+  "dll": [
+    {
+      "name": "api-ms-win-core-console-l1-1-0.dll",
+      "size": 857600,
+      "sha256": "ff4c354d08c8a6a6554de195c72e5c940be0def803ce0be8312161943a0f5821",
+      "file_version": "6.1.7601.17514",
+      "internal_name": "kernel32",
+      "win7_ok": true
+    },
+    {
+      "name": "api-ms-win-core-datetime-l1-1-0.dll",
+      "size": 857600,
+      "sha256": "ff4c354d08c8a6a6554de195c72e5c940be0def803ce0be8312161943a0f5821",
+      "file_version": "6.1.7601.17514",
+      "internal_name": "kernel32",
+      "win7_ok": true
+    },
+    {
+      "name": "api-ms-win-core-debug-l1-1-0.dll",
+      "size": 857600,
+      "sha256": "ff4c354d08c8a6a6554de195c72e5c940be0def803ce0be8312161943a0f5821",
+      "file_version": "6.1.7601.17514",
+      "internal_name": "kernel32",
+      "win7_ok": true
+    },
+    {
+      "name": "api-ms-win-core-errorhandling-l1-1-0.dll",
+      "size": 857600,
+      "sha256": "ff4c354d08c8a6a6554de195c72e5c940be0def803ce0be8312161943a0f5821",
+      "file_version": "6.1.7601.17514",
+      "internal_name": "kernel32",
+      "win7_ok": true
+    },
+    {
+      "name": "api-ms-win-core-file-l1-1-0.dll",
+      "size": 857600,
+      "sha256": "ff4c354d08c8a6a6554de195c72e5c940be0def803ce0be8312161943a0f5821",
+      "file_version": "6.1.7601.17514",
+      "internal_name": "kernel32",
+      "win7_ok": true
+    },
+    {
+      "name": "api-ms-win-core-file-l1-2-0.dll",
+      "size": 857600,
+      "sha256": "ff4c354d08c8a6a6554de195c72e5c940be0def803ce0be8312161943a0f5821",
+      "file_version": "6.1.7601.17514",
+      "internal_name": "kernel32",
+      "win7_ok": true
+    },
+    {
+      "name": "api-ms-win-core-file-l2-1-0.dll",
+      "size": 857600,
+      "sha256": "ff4c354d08c8a6a6554de195c72e5c940be0def803ce0be8312161943a0f5821",
+      "file_version": "6.1.7601.17514",
+      "internal_name": "kernel32",
+      "win7_ok": true
+    },
+    {
+      "name": "api-ms-win-core-handle-l1-1-0.dll",
+      "size": 857600,
+      "sha256": "ff4c354d08c8a6a6554de195c72e5c940be0def803ce0be8312161943a0f5821",
+      "file_version": "6.1.7601.17514",
+      "internal_name": "kernel32",
+      "win7_ok": true
+    },
+    {
+      "name": "api-ms-win-core-heap-l1-1-0.dll",
+      "size": 857600,
+      "sha256": "ff4c354d08c8a6a6554de195c72e5c940be0def803ce0be8312161943a0f5821",
+      "file_version": "6.1.7601.17514",
+      "internal_name": "kernel32",
+      "win7_ok": true
+    },
+    {
+      "name": "api-ms-win-core-interlocked-l1-1-0.dll",
+      "size": 857600,
+      "sha256": "ff4c354d08c8a6a6554de195c72e5c940be0def803ce0be8312161943a0f5821",
+      "file_version": "6.1.7601.17514",
+      "internal_name": "kernel32",
+      "win7_ok": true
+    },
+    {
+      "name": "api-ms-win-core-libraryloader-l1-1-0.dll",
+      "size": 857600,
+      "sha256": "ff4c354d08c8a6a6554de195c72e5c940be0def803ce0be8312161943a0f5821",
+      "file_version": "6.1.7601.17514",
+      "internal_name": "kernel32",
+      "win7_ok": true
+    },
+    {
+      "name": "api-ms-win-core-localization-l1-2-0.dll",
+      "size": 857600,
+      "sha256": "ff4c354d08c8a6a6554de195c72e5c940be0def803ce0be8312161943a0f5821",
+      "file_version": "6.1.7601.17514",
+      "internal_name": "kernel32",
+      "win7_ok": true
+    },
+    {
+      "name": "api-ms-win-core-memory-l1-1-0.dll",
+      "size": 857600,
+      "sha256": "ff4c354d08c8a6a6554de195c72e5c940be0def803ce0be8312161943a0f5821",
+      "file_version": "6.1.7601.17514",
+      "internal_name": "kernel32",
+      "win7_ok": true
+    },
+    {
+      "name": "api-ms-win-core-namedpipe-l1-1-0.dll",
+      "size": 857600,
+      "sha256": "ff4c354d08c8a6a6554de195c72e5c940be0def803ce0be8312161943a0f5821",
+      "file_version": "6.1.7601.17514",
+      "internal_name": "kernel32",
+      "win7_ok": true
+    },
+    {
+      "name": "api-ms-win-core-path-l1-1-0.dll",
+      "size": 81920,
+      "sha256": "aaded1fa5c6cc5435921b5c15f0ea7196719cd2a13923e37c480e81173814d19",
+      "file_version": "",
+      "internal_name": "",
+      "win7_ok": false
+    },
+    {
+      "name": "api-ms-win-core-processenvironment-l1-1-0.dll",
+      "size": 857600,
+      "sha256": "ff4c354d08c8a6a6554de195c72e5c940be0def803ce0be8312161943a0f5821",
+      "file_version": "6.1.7601.17514",
+      "internal_name": "kernel32",
+      "win7_ok": true
+    },
+    {
+      "name": "api-ms-win-core-processthreads-l1-1-0.dll",
+      "size": 857600,
+      "sha256": "ff4c354d08c8a6a6554de195c72e5c940be0def803ce0be8312161943a0f5821",
+      "file_version": "6.1.7601.17514",
+      "internal_name": "kernel32",
+      "win7_ok": true
+    },
+    {
+      "name": "api-ms-win-core-processthreads-l1-1-1.dll",
+      "size": 857600,
+      "sha256": "ff4c354d08c8a6a6554de195c72e5c940be0def803ce0be8312161943a0f5821",
+      "file_version": "6.1.7601.17514",
+      "internal_name": "kernel32",
+      "win7_ok": true
+    },
+    {
+      "name": "api-ms-win-core-profile-l1-1-0.dll",
+      "size": 857600,
+      "sha256": "ff4c354d08c8a6a6554de195c72e5c940be0def803ce0be8312161943a0f5821",
+      "file_version": "6.1.7601.17514",
+      "internal_name": "kernel32",
+      "win7_ok": true
+    },
+    {
+      "name": "api-ms-win-core-rtlsupport-l1-1-0.dll",
+      "size": 857600,
+      "sha256": "ff4c354d08c8a6a6554de195c72e5c940be0def803ce0be8312161943a0f5821",
+      "file_version": "6.1.7601.17514",
+      "internal_name": "kernel32",
+      "win7_ok": true
+    },
+    {
+      "name": "api-ms-win-core-string-l1-1-0.dll",
+      "size": 857600,
+      "sha256": "ff4c354d08c8a6a6554de195c72e5c940be0def803ce0be8312161943a0f5821",
+      "file_version": "6.1.7601.17514",
+      "internal_name": "kernel32",
+      "win7_ok": true
+    },
+    {
+      "name": "api-ms-win-core-synch-l1-1-0.dll",
+      "size": 857600,
+      "sha256": "ff4c354d08c8a6a6554de195c72e5c940be0def803ce0be8312161943a0f5821",
+      "file_version": "6.1.7601.17514",
+      "internal_name": "kernel32",
+      "win7_ok": true
+    },
+    {
+      "name": "api-ms-win-core-synch-l1-2-0.dll",
+      "size": 857600,
+      "sha256": "ff4c354d08c8a6a6554de195c72e5c940be0def803ce0be8312161943a0f5821",
+      "file_version": "6.1.7601.17514",
+      "internal_name": "kernel32",
+      "win7_ok": true
+    },
+    {
+      "name": "api-ms-win-core-sysinfo-l1-1-0.dll",
+      "size": 857600,
+      "sha256": "ff4c354d08c8a6a6554de195c72e5c940be0def803ce0be8312161943a0f5821",
+      "file_version": "6.1.7601.17514",
+      "internal_name": "kernel32",
+      "win7_ok": true
+    },
+    {
+      "name": "api-ms-win-core-timezone-l1-1-0.dll",
+      "size": 857600,
+      "sha256": "ff4c354d08c8a6a6554de195c72e5c940be0def803ce0be8312161943a0f5821",
+      "file_version": "6.1.7601.17514",
+      "internal_name": "kernel32",
+      "win7_ok": true
+    },
+    {
+      "name": "api-ms-win-core-util-l1-1-0.dll",
+      "size": 857600,
+      "sha256": "ff4c354d08c8a6a6554de195c72e5c940be0def803ce0be8312161943a0f5821",
+      "file_version": "6.1.7601.17514",
+      "internal_name": "kernel32",
+      "win7_ok": true
+    },
+    {
+      "name": "api-ms-win-crt-conio-l1-1-0.dll",
+      "size": 1128632,
+      "sha256": "e0bb6f1a8606fd8988f93255a5c69e89970da6a30ff60be22d3f90ac5d20e56b",
+      "file_version": "10.0.22621.3593",
+      "internal_name": "ucrtbase.dll",
+      "win7_ok": false
+    },
+    {
+      "name": "api-ms-win-crt-convert-l1-1-0.dll",
+      "size": 1128632,
+      "sha256": "e0bb6f1a8606fd8988f93255a5c69e89970da6a30ff60be22d3f90ac5d20e56b",
+      "file_version": "10.0.22621.3593",
+      "internal_name": "ucrtbase.dll",
+      "win7_ok": false
+    },
+    {
+      "name": "api-ms-win-crt-environment-l1-1-0.dll",
+      "size": 1128632,
+      "sha256": "e0bb6f1a8606fd8988f93255a5c69e89970da6a30ff60be22d3f90ac5d20e56b",
+      "file_version": "10.0.22621.3593",
+      "internal_name": "ucrtbase.dll",
+      "win7_ok": false
+    },
+    {
+      "name": "api-ms-win-crt-filesystem-l1-1-0.dll",
+      "size": 1128632,
+      "sha256": "e0bb6f1a8606fd8988f93255a5c69e89970da6a30ff60be22d3f90ac5d20e56b",
+      "file_version": "10.0.22621.3593",
+      "internal_name": "ucrtbase.dll",
+      "win7_ok": false
+    },
+    {
+      "name": "api-ms-win-crt-heap-l1-1-0.dll",
+      "size": 1128632,
+      "sha256": "e0bb6f1a8606fd8988f93255a5c69e89970da6a30ff60be22d3f90ac5d20e56b",
+      "file_version": "10.0.22621.3593",
+      "internal_name": "ucrtbase.dll",
+      "win7_ok": false
+    },
+    {
+      "name": "api-ms-win-crt-locale-l1-1-0.dll",
+      "size": 1128632,
+      "sha256": "e0bb6f1a8606fd8988f93255a5c69e89970da6a30ff60be22d3f90ac5d20e56b",
+      "file_version": "10.0.22621.3593",
+      "internal_name": "ucrtbase.dll",
+      "win7_ok": false
+    },
+    {
+      "name": "api-ms-win-crt-math-l1-1-0.dll",
+      "size": 1128632,
+      "sha256": "e0bb6f1a8606fd8988f93255a5c69e89970da6a30ff60be22d3f90ac5d20e56b",
+      "file_version": "10.0.22621.3593",
+      "internal_name": "ucrtbase.dll",
+      "win7_ok": false
+    },
+    {
+      "name": "api-ms-win-crt-process-l1-1-0.dll",
+      "size": 1128632,
+      "sha256": "e0bb6f1a8606fd8988f93255a5c69e89970da6a30ff60be22d3f90ac5d20e56b",
+      "file_version": "10.0.22621.3593",
+      "internal_name": "ucrtbase.dll",
+      "win7_ok": false
+    },
+    {
+      "name": "api-ms-win-crt-runtime-l1-1-0.dll",
+      "size": 1128632,
+      "sha256": "e0bb6f1a8606fd8988f93255a5c69e89970da6a30ff60be22d3f90ac5d20e56b",
+      "file_version": "10.0.22621.3593",
+      "internal_name": "ucrtbase.dll",
+      "win7_ok": false
+    },
+    {
+      "name": "api-ms-win-crt-stdio-l1-1-0.dll",
+      "size": 1128632,
+      "sha256": "e0bb6f1a8606fd8988f93255a5c69e89970da6a30ff60be22d3f90ac5d20e56b",
+      "file_version": "10.0.22621.3593",
+      "internal_name": "ucrtbase.dll",
+      "win7_ok": false
+    },
+    {
+      "name": "api-ms-win-crt-string-l1-1-0.dll",
+      "size": 1128632,
+      "sha256": "e0bb6f1a8606fd8988f93255a5c69e89970da6a30ff60be22d3f90ac5d20e56b",
+      "file_version": "10.0.22621.3593",
+      "internal_name": "ucrtbase.dll",
+      "win7_ok": false
+    },
+    {
+      "name": "api-ms-win-crt-time-l1-1-0.dll",
+      "size": 1128632,
+      "sha256": "e0bb6f1a8606fd8988f93255a5c69e89970da6a30ff60be22d3f90ac5d20e56b",
+      "file_version": "10.0.22621.3593",
+      "internal_name": "ucrtbase.dll",
+      "win7_ok": false
+    },
+    {
+      "name": "api-ms-win-crt-utility-l1-1-0.dll",
+      "size": 1128632,
+      "sha256": "e0bb6f1a8606fd8988f93255a5c69e89970da6a30ff60be22d3f90ac5d20e56b",
+      "file_version": "10.0.22621.3593",
+      "internal_name": "ucrtbase.dll",
+      "win7_ok": false
+    },
+    {
+      "name": "ucrtbase.dll",
+      "size": 1128632,
+      "sha256": "e0bb6f1a8606fd8988f93255a5c69e89970da6a30ff60be22d3f90ac5d20e56b",
+      "file_version": "10.0.22621.3593",
+      "internal_name": "ucrtbase.dll",
+      "win7_ok": false
+    }
+  ]
+}

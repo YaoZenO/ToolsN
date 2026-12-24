@@ -19,6 +19,7 @@
 
 import argparse
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -32,6 +33,16 @@ ROOT = Path(__file__).resolve().parent.parent
 STAGE_ROOT = ROOT / "_dist_stage"
 
 REQUIRED_LIBS = ("pypdf", "olefile", "xlrd")
+
+# Win7 SP1 的系统文件版本号是 6.1.x。UCRT 系列若是从 Win10/Win11 的 System32 拷来的
+# （10.0.x），在 Win7 SP1 上会以 BEX / 故障模块 xxx_unloaded 的形式崩溃。
+WIN7_VERSION_PREFIX = "6.1."
+
+# UCRT 系列必须来自 KB2999226 补丁包，不能来自 Win10/Win11 系统目录
+UCRT_NAMES = frozenset(
+    ["ucrtbase.dll"] + ["api-ms-win-crt-%s-l1-1-0.dll" % n for n in (
+        "conio", "convert", "environment", "filesystem", "heap", "locale", "math",
+        "process", "runtime", "stdio", "string", "time", "utility")])
 
 
 def _default_version():
@@ -58,11 +69,11 @@ README = u"""ToolsN 便携绿色版 使用说明
   ToolsN.exe                        主程序
   _internal\\（或本目录下的 .dll / .pyd）   运行环境：Python、界面库、解析库
   data\\                                  索引库与界面设置，删掉等于清空索引
-  诊断.bat                               打不开时双击它，生成「诊断报告.txt」
-  使用说明.txt                           本文件
+  doctor.bat                            打不开时双击它，生成「诊断报告.txt」
+  README.txt                            本文件
 
 三、打不开怎么办
-  1. 先双击 诊断.bat，把它生成的「诊断报告.txt」发给开发者。
+  1. 先双击 doctor.bat，把它生成的「诊断报告.txt」发给开发者。
   2. 只把 ToolsN.exe 单独拷出去是打不开的：它旁边的运行库要一起带走。
   3. 首次启动如果弹出「需要重建索引」，点「是」即可，之后不用再管。
 
@@ -144,6 +155,80 @@ def write_text(path, text, encoding):
         handle.write(text)
 
 
+def read_dll_version(path):
+    """从 PE 的版本资源里读 FileVersion（纯标准库，不依赖 pywin32）。"""
+    try:
+        with open(str(path), "rb") as handle:
+            data = handle.read()
+    except OSError:
+        return ""
+    pat = "FileVersion".encode("utf-16-le")
+    i = data.find(pat)
+    if i < 0:
+        return ""
+    j = i + len(pat)
+    while j + 1 < len(data) and data[j:j + 2] in (b"\x00\x00", b"\x01\x00", b"\x02\x00", b"\x03\x00"):
+        j += 2
+    end = data.find(b"\x00\x00", j)
+    if end < 0:
+        return ""
+    return data[j:end + 1].decode("utf-16-le", "ignore").strip("\x00").strip()
+
+
+def check_win7_shims(shims):
+    """逐个校验 Win7 兼容 DLL 的版本，不合格的直接中止打包。
+
+    2026-12-25 实测：build/win7-shims 的 40 个 DLL 里有 14 个是 Win11 22H2 版
+    ucrtbase（10.0.22621.3593），Win7 SP1 根本跑不了——这正是 BEX 崩溃的根因。
+    只靠「目录存在就拷进去」拦不住这种错，所以这里按版本逐个验。
+    """
+    manifest_path = shims / "MANIFEST.json"
+    if not manifest_path.is_file():
+        fail("缺少 %s：Win7 兼容 DLL 的版本清单必须入库，否则无法核对来源" % manifest_path)
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        fail("清单 %s 不是合法 JSON：%s" % (manifest_path, exc))
+
+    expected = {row["name"]: row for row in manifest.get("dll") or []}
+    if not expected:
+        fail("清单 %s 里没有任何 DLL 记录" % manifest_path)
+
+    dlls = sorted(shims.glob("*.dll"))
+    if not dlls:
+        fail("build/win7-shims 下没有 DLL")
+
+    bad, missing, unknown = [], [], []
+    for path in dlls:
+        name = path.name
+        version = read_dll_version(path)
+        if name not in expected:
+            unknown.append("%s（清单里没有）" % name)
+            continue
+        if not version.startswith(WIN7_VERSION_PREFIX):
+            bad.append("%s 版本 %s" % (name, version or "（读不到版本资源）"))
+    for name in expected:
+        if not (shims / name).is_file():
+            missing.append(name)
+
+    if unknown:
+        fail("发现清单外的 DLL，无法核对来源：\n    " + "\n    ".join(unknown))
+    if missing:
+        fail("清单要求的 DLL 缺失：\n    " + "\n    ".join(missing))
+    if bad:
+        fail("以下 DLL 不是 Win7 SP1 版（应为 %s*），拒绝入包：\n    %s\n"
+             "  UCRT 系列请从 KB2999226 补丁包提取，不要从 Win10/Win11 的 System32 拷贝。"
+             % (WIN7_VERSION_PREFIX, "\n    ".join(bad)))
+
+    crt_missing = sorted(UCRT_NAMES - set(expected))
+    if crt_missing:
+        fail("清单缺少 UCRT 系列 DLL，Win7 上会报缺 api-ms-win-crt-*.dll：\n    "
+             + "\n    ".join(crt_missing))
+
+    print("  [通过] Win7 兼容运行库校验：%d 个 DLL 全部为 Win7 SP1 版" % len(dlls))
+    return dlls
+
+
 def stage(dist, variant, name):
     stage_dir = STAGE_ROOT / name / "ToolsN"
     if stage_dir.parent.exists():
@@ -157,19 +242,18 @@ def stage(dist, variant, name):
 
     extra = EXTRA_WIN7 if variant == "win7" else u""
     readme = README.format(extra=extra)
-    # 记事本在 Win7 上不认无 BOM 的 UTF-8，写成带 BOM 的才不会乱码
-    write_text(stage_dir / u"使用说明.txt", readme, "utf-8-sig")
-    write_text(stage_dir / u"诊断.bat", DOCTOR_BAT, "gbk")
+    # 包内文件名一律用纯 ASCII：Win7 自带解压不认 ZIP 的 UTF-8 标志位（bit 11），
+    # 仍按本地代码页（GBK）解文件名，中文名会变成「浣跨敤璇存槑.txt」这种乱码。
+    # 内容编码不受影响：记事本在 Win7 上不认无 BOM 的 UTF-8，所以说明仍带 BOM 写出。
+    write_text(stage_dir / "README.txt", readme, "utf-8-sig")
+    write_text(stage_dir / "doctor.bat", DOCTOR_BAT, "gbk")
 
     if variant == "win7":
         shims = ROOT / "build" / "win7-shims"
         if not shims.is_dir():
             fail("缺少 Win7 兼容 DLL 目录 build/win7-shims")
-        count = 0
-        for item in shims.glob("*.dll"):
+        for item in check_win7_shims(shims):
             shutil.copy2(str(item), str(stage_dir / item.name))
-            count += 1
-        print("  [通过] 已放入 Win7 兼容运行库 %d 个 DLL" % count)
     return stage_dir
 
 
@@ -234,8 +318,17 @@ def make_zip(top_dir, zip_path):
     zip_path.parent.mkdir(parents=True, exist_ok=True)
     if zip_path.exists():
         zip_path.unlink()
+    entries = sorted(top_dir.rglob("*"))
+
+    # 包内路径必须是纯 ASCII：Win7 自带解压不认 ZIP 的 UTF-8 标志位，
+    # 非 ASCII 文件名会被按 GBK 解成乱码。这里在压包前就拦住，不等用户反馈。
+    non_ascii = sorted(str(item.relative_to(base)) for item in entries
+                       if not str(item.relative_to(base)).isascii())
+    if non_ascii:
+        fail("发布包内出现非 ASCII 路径，Win7 解压会乱码：\n    "
+             + "\n    ".join(non_ascii[:20]))
+
     with zipfile.ZipFile(str(zip_path), "w", zipfile.ZIP_DEFLATED, 6) as zf:
-        entries = sorted(top_dir.rglob("*"))
         # 空目录要显式写一条，否则解压后 data/ 不存在，绿色版就退化成写用户目录
         for item in entries:
             if item.is_dir():

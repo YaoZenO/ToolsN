@@ -15,6 +15,11 @@ ASSETS = os.path.join(ROOT, 'assets')
 IS_WIN = sys.platform.startswith('win')
 IS_MAC = sys.platform == 'darwin'
 
+# Win7 变体必须关 UPX：UPX 压缩过的 32 位程序在 Win7 SP1 上与 DEP 叠加，
+# 是 BEX 类崩溃的常见诱因。构建 Win7 包时传 --win7（或设 TOOLSN_WIN7=1）。
+IS_WIN7 = os.environ.get('TOOLSN_WIN7', '') == '1'
+UPX_ON = not IS_WIN7
+
 datas = [
     (VENDOR, 'lib'),
     # 只打运行期需要的图标 PNG/ICO，严禁把 assets/svg 源文件塞进发行包
@@ -77,7 +82,7 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=UPX_ON,
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
@@ -92,7 +97,7 @@ coll = COLLECT(
     a.zipfiles,
     a.datas,
     strip=False,
-    upx=True,
+    upx=UPX_ON,
     upx_exclude=[],
     name='ToolsN',
 )

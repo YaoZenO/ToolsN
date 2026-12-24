@@ -21,6 +21,7 @@ import os
 import random
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import time
@@ -293,6 +294,66 @@ def prop_store_public_api_matches_callers():
     assert "clear_all" in defined
 
 
+def prop_win7_shims_version_guard():
+    """回归(2026-12-25)：Win7 兼容 DLL 必须逐个校验版本，错版本不得入包。
+
+    实测 build/win7-shims 的 40 个 DLL 里有 14 个是 Win11 22H2 版 ucrtbase
+    （10.0.22621.3593），Win7 SP1 根本跑不了——这正是 BEX 崩溃的根因。
+    这里锁死三件事：清单入库、打包脚本有版本校验、spec 的 Win7 变体关 UPX。
+    """
+    import json
+
+    manifest = REPO / "build" / "win7-shims" / "MANIFEST.json"
+    assert manifest.is_file(), "Win7 兼容 DLL 清单必须入库：%s" % manifest
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    rows = data.get("dll") or []
+    assert rows, "清单里没有任何 DLL 记录"
+    for row in rows:
+        assert row.get("name") and row.get("sha256"), row
+        assert "win7_ok" in row, row
+    assert data.get("合格版本前缀") == ["6.1."], data.get("合格版本前缀")
+
+    # DLL 本体不入库（体积大、来源敏感），但清单必须能被 git 跟踪
+    ignored = subprocess.run(
+        ["git", "check-ignore", "-q", "build/win7-shims/MANIFEST.json"],
+        cwd=str(REPO), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    assert ignored.returncode != 0, "MANIFEST.json 不应被 .gitignore 忽略"
+
+    # 打包脚本必须真的做版本校验，而不是「目录存在就拷进去」
+    packer = (REPO / "install" / "package_portable.py").read_text(encoding="utf-8")
+    assert "def check_win7_shims" in packer, "缺少 Win7 DLL 版本校验函数"
+    assert "read_dll_version" in packer, "缺少 PE 版本资源读取"
+    assert "WIN7_VERSION_PREFIX" in packer, "缺少 Win7 版本号前缀常量"
+    assert "check_win7_shims(shims)" in packer, "stage() 未调用版本校验"
+
+    # Win7 变体必须关 UPX
+    spec = (REPO / "build" / "toolsn.spec").read_text(encoding="utf-8")
+    assert "IS_WIN7" in spec and "UPX_ON" in spec, "spec 缺少 Win7 关 UPX 开关"
+    assert "upx=UPX_ON" in spec, "EXE/COLLECT 的 upx 必须受 UPX_ON 控制"
+    assert "upx=True" not in spec, "spec 里不应再有写死的 upx=True"
+
+
+def prop_release_package_ascii_only():
+    """回归(2026-12-25)：发布包内文件名必须是纯 ASCII。
+
+    Win7 自带解压不认 ZIP 的 UTF-8 标志位，仍按 GBK 解文件名，
+    中文名会变成「浣跨敤璇存槑.txt」。这里锁死改名与压包前断言两件事。
+    """
+    packer = (REPO / "install" / "package_portable.py").read_text(encoding="utf-8")
+    for legacy in (u'使用说明.txt', u'诊断.bat'):
+        # 只允许出现在注释里说明历史问题，不允许再作为写入路径
+        for line in packer.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("#") or stripped.startswith("rem"):
+                continue
+            assert ('stage_dir / u"%s"' % legacy) not in line, \
+                "仍在往包里写中文文件名：%s" % line
+
+    assert '"README.txt"' in packer, "说明文件应改名为 README.txt"
+    assert '"doctor.bat"' in packer, "诊断脚本应改名为 doctor.bat"
+    assert "isascii()" in packer, "make_zip 缺少非 ASCII 路径断言"
+
+
 def main():
     cases = [
         ("架构红线：core/ 零 GUI 导入", prop_core_has_zero_gui_imports),
@@ -306,6 +367,8 @@ def main():
         ("属性测试：Store.update_paths 批量改名索引同步", prop_store_update_paths),
         ("回归(2026-12-25)：LIKE 通配符不跨文件夹误删", prop_like_wildcard_no_cross_folder_deletion),
         ("回归(2026-12-25)：Store 公开方法名与页面调用一致", prop_store_public_api_matches_callers),
+        ("回归(2026-12-25)：Win7 兼容 DLL 版本门禁与关 UPX", prop_win7_shims_version_guard),
+        ("回归(2026-12-25)：发布包文件名纯 ASCII", prop_release_package_ascii_only),
     ]
     for name, fn in cases:
         run_case(name, fn)
