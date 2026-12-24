@@ -232,6 +232,32 @@ def run_cli(argv):
     if command in direct:
         return direct[command]()
 
+    if command == "datefolders":
+        from toolsn.core.date_folders import correct_date_folders, plan_corrections
+        from toolsn.paths import load_settings
+        args = [a for a in argv[2:] if a != "--dry-run"]
+        roots = args or list(load_settings().get("date_folder_roots") or [])
+        if not roots:
+            print(u"没有登记日期文件夹根目录（设置页添加，或把路径写在命令后面）")
+            return 1
+        if "--dry-run" in argv[2:]:
+            for plan in plan_corrections(roots):
+                print(u"将改名：%s -> %s" % (plan["src"], plan["dst"]))
+            return 0
+        done, skipped = correct_date_folders(roots)
+        store = Store()
+        try:
+            for src, dst in done:
+                store.update_path_prefix(src, dst)
+                print(u"已改名：%s -> %s" % (src, dst))
+        finally:
+            store.close()
+        for src, reason in skipped:
+            print(u"跳过：%s（%s）" % (src, reason))
+        if not done and not skipped:
+            print(u"日期文件夹都已是最新，无需改名")
+        return 0
+
     store = Store()
     try:
         if command == "index":
