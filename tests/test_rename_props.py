@@ -447,6 +447,39 @@ def prop_tmp_prefix_legacy_compat():
     assert sorted(os.listdir(str(root))) == ["keep.txt"]
 
 
+def prop_cross_drive_commonpath_does_not_leak():
+    """跨盘符时 os.path.commonpath 抛 ValueError（不是 OSError），不得冒进后台线程。
+
+    修复前：execute_plan 在打开日志之后才调 commonpath，ValueError 逃出 except OSError，
+    日志句柄泄漏且页面收不到 _exec_done 信号，界面永远停在「正在重命名…」。
+    """
+    root = _SCRATCH / "cross_drive"
+    root.mkdir(parents=True, exist_ok=True)
+    src = root / "report.txt"
+    src.write_text(u"跨盘符回归", encoding="utf-8")
+
+    files, _ = scan_directory(str(root), recursive=False, include_hidden=False)
+    rule = RenameRule(template="{name}_v2")
+    plan = build_plan(files, rule)
+    assert plan.ok_count == 1, plan.summary()
+
+    real_commonpath = os.path.commonpath
+
+    def fake_commonpath(paths):
+        raise ValueError("Paths don't have the same drive")
+
+    os.path.commonpath = fake_commonpath
+    try:
+        res = execute_plan(plan, log_dir=str(_SCRATCH / "cross_drive_log"))
+    finally:
+        os.path.commonpath = real_commonpath
+
+    assert not res.aborted, "跨盘符不应导致整批中止：%s" % res.error
+    assert res.ok_count == 1, "跨盘符应正常改名，实际 ok=%d fail=%d" % (res.ok_count, res.fail_count)
+    assert (root / "report_v2.txt").is_file(), "目标文件应已生成"
+    assert not src.exists(), "源文件应已改名"
+
+
 def main():
     cases = [
         ("zero_gui_and_line_limits", prop_zero_gui_and_line_limits),
@@ -460,6 +493,7 @@ def main():
         ("scan_recursive_hidden_and_log_cleanup", prop_scan_recursive_hidden_and_log_cleanup),
         ("pipeline_regex_and_tokens", prop_pipeline_regex_and_tokens),
         ("tmp_prefix_legacy_compat", prop_tmp_prefix_legacy_compat),
+        ("cross_drive_commonpath_does_not_leak", prop_cross_drive_commonpath_does_not_leak),
     ]
     for name, fn in cases:
         run_case(name, fn)

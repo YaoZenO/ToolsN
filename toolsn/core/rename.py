@@ -460,10 +460,16 @@ def execute_plan(plan, log_dir=None, store=None, on_progress=None, cancel_event=
     if not exec_items:
         return RenameResult(batch_id, "", skipped_count=len(plan.items))
 
+    # 跨盘符（Windows 下 C:\ 与 D:\）时 commonpath 抛 ValueError 而不是 OSError。
+    # 放在打开日志之前算：接不住的话异常会冒进后台线程，页面收不到 _exec_done，
+    # 界面就永远停在「正在重命名…」；提前算则此时还没有句柄可泄漏。
+    try:
+        cwd = os.path.commonpath([it.parent for it in exec_items])
+    except ValueError:
+        cwd = exec_items[0].parent
     try:
         target_dir.mkdir(parents=True, exist_ok=True)
         fh = open(str(log_path), "a", encoding="utf-8")
-        cwd = os.path.commonpath([it.parent for it in exec_items])
         write_jsonl(fh, {"t": "batch", "v": 1, "id": batch_id, "started": time.time(),
                          "rule": plan.rule.to_dict(), "cwd": cwd, "count": len(exec_items)}, sync=True)
     except OSError as exc:

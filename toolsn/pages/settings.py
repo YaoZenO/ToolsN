@@ -171,6 +171,6 @@ class SettingsPage(QtWidgets.QWidget):
             self, u"清空索引",
             u"清空索引库里的全部记录？\n\n文件夹里的原文件不会被删除。")
         if reply == QtWidgets.QMessageBox.Yes:
-            self.store.clear()
+            self.store.clear_all()
             self.refresh()
             self.index_cleared.emit()

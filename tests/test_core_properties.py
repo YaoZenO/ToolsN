@@ -237,6 +237,62 @@ def prop_store_update_paths():
         store.close()
 
 
+# 10. 回归(2026-12-25)：_child_prefix 未转义 LIKE 通配符导致跨文件夹误删
+def prop_like_wildcard_no_cross_folder_deletion():
+    """目录名含 _ 或 % 时，remove_folder / _drop_stale 不得波及名字相近的其它目录。
+
+    修复前实测：`a_b` 与 `aXb` 同时建索引，移除 `a_b` 会把 `aXb` 的文档一并删掉。
+    """
+    base = _SCRATCH / "like_wildcard"
+    base.mkdir(parents=True, exist_ok=True)
+    names = ("a_b", "aXb", "p%q", "pZq", "plain")
+    store = Store(str(_SCRATCH / "like_wildcard.db"))
+    try:
+        for name in names:
+            d = base / name
+            d.mkdir(exist_ok=True)
+            (d / "f.txt").write_text(u"内容 %s" % name, encoding="utf-8")
+            store.index_folder(str(d))
+        before = {Path(f["path"]).name: f["count"] for f in store.list_folders()}
+        assert all(v == 1 for v in before.values()), before
+
+        for victim in ("a_b", "p%q"):
+            target = [f for f in store.list_folders()
+                      if Path(f["path"]).name == victim][0]
+            removed = store.remove_folder(target["id"])
+            assert removed == 1, "移除 %s 应只删 1 条，实际 %d" % (victim, removed)
+
+        left = {Path(f["path"]).name: f["count"] for f in store.list_folders()}
+        assert left == {"aXb": 1, "pZq": 1, "plain": 1}, "误删了其它目录：%s" % left
+    finally:
+        store.close()
+
+
+# 11. 回归(2026-12-25)：Store 公开方法名与页面调用必须对得上
+def prop_store_public_api_matches_callers():
+    """settings.py 曾调用不存在的 Store.clear()，点「清空索引」必抛 AttributeError。
+
+    这里用源码扫描锁死：页面里出现的 store.<name>() 必须是 Store 的真实方法。
+    """
+    defined = {name for name in dir(Store) if not name.startswith("_")}
+    pages = sorted((REPO / "toolsn" / "pages").glob("*.py"))
+    assert pages, "找不到 toolsn/pages"
+    used = set()
+    for page in pages:
+        for node in ast.walk(ast.parse(page.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            if (isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name)
+                    and func.value.id in ("store", "self") and not func.attr.startswith("_")):
+                if func.value.id == "store":
+                    used.add(func.attr)
+    missing = sorted(used - defined)
+    assert not missing, "页面调用了 Store 不存在的方法：%s" % missing
+    # clear_all 必须存在，settings.py 的「清空索引」按钮依赖它
+    assert "clear_all" in defined
+
+
 def main():
     cases = [
         ("架构红线：core/ 零 GUI 导入", prop_core_has_zero_gui_imports),
@@ -248,6 +304,8 @@ def main():
         ("回归(Bug 0eed7a8)：主题广播非阻塞", prop_broadcast_nonblocking),
         ("属性测试：分词 bigram 不变量与 100 组随机 FTS5 安全查询", prop_tokenizer_and_fts_safety),
         ("属性测试：Store.update_paths 批量改名索引同步", prop_store_update_paths),
+        ("回归(2026-12-25)：LIKE 通配符不跨文件夹误删", prop_like_wildcard_no_cross_folder_deletion),
+        ("回归(2026-12-25)：Store 公开方法名与页面调用一致", prop_store_public_api_matches_callers),
     ]
     for name, fn in cases:
         run_case(name, fn)

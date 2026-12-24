@@ -16,6 +16,17 @@ from toolsn.core.extractors import (
     is_searchable_dir, tokenize,
 )
 
+
+def _escape_like(text):
+    """转义 LIKE 模式里的 \\ % _，必须配合 SQL 里的 ESCAPE '\\' 使用。
+
+    不转义的话，目录名里的 _ 与 % 会被当成通配符：移除 `a_b` 这个索引文件夹时，
+    `aXb` 下的文档会一起被删掉（已实测复现）。
+    """
+    return (str(text).replace("\\", "\\\\").replace("%", "\\%")
+            .replace("_", "\\_"))
+
+
 class Store:
     """SQLite 存储层。正文存 docs.body，分词结果存 FTS5，两者用 rowid 对齐。
 
@@ -118,11 +129,16 @@ class Store:
 
     @staticmethod
     def _child_prefix(folder_path):
-        """构造「该文件夹下所有条目」的 LIKE 前缀，分隔符按当前平台取。"""
+        """构造「该文件夹下所有条目」的 LIKE 前缀，分隔符按当前平台取。
+
+        前缀里的 \\ % _ 必须转义并配合 ESCAPE 使用，否则名字含 _ 或 % 的目录
+        会把别的目录的条目一起匹配进来（remove_folder / _drop_stale 会误删）。
+        分隔符要和路径一起进转义：单独拼上去的裸反斜杠会把末尾的 % 吃掉。
+        """
         stripped = folder_path.rstrip("\\/")
         if not stripped:              # 根目录：/ 或 C:\ 被 rstrip 吃掉了
-            stripped = folder_path
-        return stripped + os.sep + "%"
+            return _escape_like(folder_path) + "%"
+        return _escape_like(stripped + os.sep) + "%"
 
     def list_folders(self):
         with self.lock:
@@ -132,10 +148,10 @@ class Store:
             for row in rows:
                 prefix = self._child_prefix(row["path"])
                 count = self.conn.execute(
-                    "SELECT COUNT(*) FROM docs WHERE kind=? AND path LIKE ?",
+                    "SELECT COUNT(*) FROM docs WHERE kind=? AND path LIKE ? ESCAPE '\\'",
                     (KIND_FILE, prefix)).fetchone()[0]
                 dirs = self.conn.execute(
-                    "SELECT COUNT(*) FROM docs WHERE kind=? AND path LIKE ?",
+                    "SELECT COUNT(*) FROM docs WHERE kind=? AND path LIKE ? ESCAPE '\\'",
                     (KIND_DIR, prefix)).fetchone()[0]
                 result.append({"id": row["id"], "path": row["path"],
                                "count": count, "dirs": dirs,
@@ -153,6 +169,10 @@ class Store:
                 pass
 
     def remove_folder(self, folder_id):
+        """按 folders.id 移除索引文件夹及其下所有条目。
+
+        参数是 id 而不是路径：路径里有 _ 或 % 时按路径匹配会误伤别的目录。
+        """
         with self.lock:
             row = self.conn.execute(
                 "SELECT path FROM folders WHERE id = ?", (folder_id,)).fetchone()
@@ -160,10 +180,12 @@ class Store:
                 return 0
             prefix = self._child_prefix(row["path"])
             ids = [item[0] for item in self.conn.execute(
-                "SELECT id FROM docs WHERE path LIKE ?", (prefix,)).fetchall()]
+                "SELECT id FROM docs WHERE path LIKE ? ESCAPE '\\'",
+                (prefix,)).fetchall()]
             for doc_id in ids:
                 self.conn.execute("DELETE FROM fts WHERE rowid = ?", (doc_id,))
-            self.conn.execute("DELETE FROM docs WHERE path LIKE ?", (prefix,))
+            self.conn.execute("DELETE FROM docs WHERE path LIKE ? ESCAPE '\\'",
+                              (prefix,))
             self.conn.execute("DELETE FROM folders WHERE id = ?", (folder_id,))
             self.conn.commit()
         return len(ids)
@@ -319,7 +341,7 @@ class Store:
         removed = 0
         with self.lock:
             rows = self.conn.execute(
-                "SELECT id, path FROM docs WHERE path LIKE ?",
+                "SELECT id, path FROM docs WHERE path LIKE ? ESCAPE '\\'",
                 (self._child_prefix(root),)).fetchall()
             for row in rows:
                 if row["path"] in seen:
@@ -445,32 +467,36 @@ class Store:
 
 
     def update_paths(self, pairs):
-        """批量同步改名后的文件路径与小写文件名，不动 SCHEMA_VERSION。"""
+        """批量同步改名后的文件路径与小写文件名，不动 SCHEMA_VERSION。
+
+        批量改名在后台线程里执行，这里必须与检索共用同一把锁，
+        否则主线程同时检索会撞上正在提交的写事务。
+        """
         if not pairs:
             return 0
         rows = [(str(dst), Path(dst).name.lower(), str(src)) for src, dst in pairs]
-        try:
-            with self.conn:
-                cur = self.conn.executemany(
-                    "UPDATE docs SET path = ?, name = ? WHERE path = ?", rows)
-            return cur.rowcount
-        except Exception:
+        with self.lock:
             try:
                 with self.conn:
-                    self.conn.execute(
-                        "INSERT OR REPLACE INTO meta(key, value) VALUES('needs_reindex', '1')")
+                    cur = self.conn.executemany(
+                        "UPDATE docs SET path = ?, name = ? WHERE path = ?", rows)
+                return cur.rowcount
             except Exception:
-                pass
-            return -1
+                try:
+                    with self.conn:
+                        self.conn.execute(
+                            "INSERT OR REPLACE INTO meta(key, value)"
+                            " VALUES('needs_reindex', '1')")
+                except Exception:
+                    pass
+                return -1
 
 def _like_pattern(term):
     """把用户输入包成 LIKE 模式，顺便转义 % 与 _。
 
     不转义的话，搜「100%」会把 % 当通配符，搜「a_b」会连 aXb 一起命中。
     """
-    escaped = (term.replace("\\", "\\\\").replace("%", "\\%")
-               .replace("_", "\\_"))
-    return "%" + escaped + "%"
+    return "%" + _escape_like(term) + "%"
 
 
 def _plain_snippet(body, query, radius=36):

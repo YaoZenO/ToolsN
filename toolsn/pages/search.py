@@ -26,6 +26,7 @@ class SearchPage(QtWidgets.QWidget):
     status_changed = Signal(str)
     busy_changed = Signal(bool)
     index_updated = Signal()
+    _index_done = Signal()
 
     FOLDER_TIP = (
         u"检索只在这几个文件夹里进行。数字是已收录的文档篇数。"
@@ -46,6 +47,9 @@ class SearchPage(QtWidgets.QWidget):
         self._debounce.setSingleShot(True)
         self._debounce.setInterval(120)
         self._debounce.timeout.connect(lambda: self.run_search(remember=False))
+        # 后台线程只能发信号回主线程：QTimer.singleShot 在没有事件循环的
+        # 工作线程里不会触发，索引完成后界面会永远停在「正在建立索引…」。
+        self._index_done.connect(self._on_index_done)
         self._build()
         self.refresh_folders()
 
@@ -325,7 +329,8 @@ class SearchPage(QtWidgets.QWidget):
             name = Path(f["path"]).name or f["path"]
             cnt = f.get("count", f.get("documents", 0))
             item = QtWidgets.QListWidgetItem()
-            item.setData(USER_ROLE, {"name": name, "path": f["path"], "count": cnt})
+            item.setData(USER_ROLE, {"id": f.get("id"), "name": name,
+                                    "path": f["path"], "count": cnt})
             item.setToolTip(f["path"])
             self.folder_list.addItem(item)
         if self.folder_list.count() > 0:
@@ -494,13 +499,22 @@ class SearchPage(QtWidgets.QWidget):
         gpos = self.btn_more.mapToGlobal(QtCore.QPoint(0, self.btn_more.height()))
         menu.exec(gpos) if hasattr(menu, "exec") else menu.exec_(gpos)
 
-    def _selected_folder_path(self):
+    def _selected_folder_data(self):
         item = self.folder_list.currentItem()
         if item is not None:
             data = item.data(USER_ROLE)
             if isinstance(data, dict):
-                return data.get("path")
+                return data
         return None
+
+    def _selected_folder_path(self):
+        data = self._selected_folder_data()
+        return data.get("path") if data else None
+
+    def _selected_folder_id(self):
+        """移除索引必须按 folders.id 走：按路径匹配会因 LIKE 通配符误伤别的目录。"""
+        data = self._selected_folder_data()
+        return data.get("id") if data else None
 
     def _open_selected_folder(self):
         p = self._selected_folder_path()
@@ -530,11 +544,12 @@ class SearchPage(QtWidgets.QWidget):
     def remove_selected(self):
         if self._busy:
             return
-        p = self._selected_folder_path()
-        if p:
-            self.store.remove_folder(p)
-            self.refresh_folders()
-            self.index_updated.emit()
+        folder_id = self._selected_folder_id()
+        if folder_id is None:
+            return
+        self.store.remove_folder(folder_id)
+        self.refresh_folders()
+        self.index_updated.emit()
 
     def _set_busy(self, busy):
         self._busy = busy
@@ -551,7 +566,7 @@ class SearchPage(QtWidgets.QWidget):
                 for f in folders:
                     self.store.index_folder(f)
             finally:
-                QtCore.QTimer.singleShot(0, self._on_index_done)
+                self._index_done.emit()
 
         threading.Thread(target=worker, daemon=True).start()
 
