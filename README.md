@@ -26,8 +26,15 @@
 | --- | --- |
 | ![检索-深色](docs/screenshots/search-dark.png) | ![系统外观](docs/screenshots/appearance-light.png) |
 
+| 设置页（含日期文件夹） | 批量改名页 |
+| --- | --- |
+| ![设置](docs/screenshots/settings-light.png) | ![批量改名](docs/screenshots/rename-light.png) |
+
+侧栏左上角是手写签名（Pacifico 字形，末位 `N` 着品牌蓝），随浅色 / 深色换图。签名图由 `dev/build_app_icons.py` 从 `assets/svg/toolsn-signature.svg` 栅格化成 `assets/icons/wordmark-{light,dark}.png`，界面侧由 `toolsn/ui/icons.py` 的 `wordmark_pixmap()` 加载并裁掉透明留白；PNG 缺失时回退成纯文字 `ToolsN`。字体与品牌色的来源见 [dev/README.md](dev/README.md)。
+
 ## 目录
 
+- [v0.3.0 变化](#v030-变化)
 - [平台支持](#平台支持)
 - [获取与运行](#获取与运行)
 - [工具列表](#工具列表)
@@ -180,17 +187,20 @@ ToolsN.exe datefolders D:\资料 E:\文档       临时指定根目录
 ToolsN/
 ├─ toolsn/                   主程序包
 │  ├─ app.py                 Qt 图形界面入口
-│  ├─ cli.py                 命令行入口（index / search / stats / reset / doctor / selftest）
+│  ├─ cli.py                 命令行入口（index / search / stats / reset / doctor / selftest / datefolders）
 │  ├─ paths.py               路径、版本号、数据目录探测、离线依赖定位
 │  ├─ core/                  纯核心业务（零 GUI 依赖）
 │  │  ├─ extractors.py       正文提取（doc/xls/ppt/wps/pdf/docx/xlsx/pptx/纯文本）
 │  │  ├─ store.py            SQLite 索引库与检索
+│  │  ├─ store_helpers.py    Store 的模块级纯函数（LIKE 转义、摘要切片、系统打开方式）
+│  │  ├─ date_folders.py     日期文件夹自动校正
 │  │  ├─ system_theme.py     系统全局深浅色
 │  │  ├─ rename.py           批量重命名规则、扫描、计划、执行
 │  │  ├─ rename_journal.py   JSONL 撤销日志与批次还原
 │  │  ├─ rename_platform.py  跨平台文件操作与约束
 │  │  └─ rename_select.py    勾选与扩展名筛选（纯逻辑，可属性测试）
 │  ├─ ui/                    公共 UI 框架层（Qt 兼容垫片、主题、控件、原生标题栏同步）
+│  │  └─ icons.py            预渲染图标着色缓存与侧栏签名加载
 │  └─ pages/                 各工具独立页面（一个工具一个文件）
 ├─ vendor/                   纯 Python 离线依赖（pypdf / olefile / xlrd / typing_extensions）
 ├─ assets/                   运行期图标资产（icons/ 成品、svg/ 源文件）
@@ -198,7 +208,7 @@ ToolsN/
 ├─ tests/                    自动化测试与 samples/ 示例文件
 ├─ dev/                      开发工具脚本（图标生成、离屏抓图、性能基准）
 ├─ docs/                     全部文档
-├─ build/ & install/         PyInstaller spec、版本信息、Inno Setup 与绿色包校验脚本
+├─ build/ & install/         PyInstaller spec、Win7 DLL 版本清单、Inno Setup 与绿色包校验脚本
 └─ .github/workflows/        CI：Linux / macOS 构建、UI 回归、截图
 ```
 
