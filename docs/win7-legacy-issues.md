@@ -22,7 +22,7 @@
 | --- | --- | --- | --- | --- |
 | Win7 SP1 版 | 25 | `6.1.7601.17514` | `kernel32` | 能 |
 | Win11 22H2 版 UCRT | 14 | `10.0.22621.3593` | `ucrtbase.dll` | **不能** |
-| 无版本资源 | 1 | 读不到 | 读不到 | 未知 |
+| 无版本资源 | 1 | 读不到 | 读不到 | 未知（后确认无用，已移除） |
 
 14 个 Win11 版 UCRT 即 `ucrtbase.dll` 与全部 `api-ms-win-crt-*-l1-1-0.dll`。
 Win10/Win11 的 UCRT 依赖 Win8+ 才有的 API，在 Win7 SP1 上加载即触发 DEP 异常，
@@ -30,21 +30,48 @@ Win10/Win11 的 UCRT 依赖 Win8+ 才有的 API，在 Win7 SP1 上加载即触�
 
 ### 已修复（2026-12-25）
 
-1. **清单入库**：`build/win7-shims/MANIFEST.json` 记录每个 DLL 的名字、大小、SHA256、
-   FileVersion 与是否合格。`.gitignore` 放行该清单，DLL 本体仍不入库。
-2. **打包时逐个校验版本**：`install/package_portable.py` 的 `check_win7_shims()`
-   读 PE 版本资源，`FileVersion` 不以 `6.1.` 开头的直接中止打包。
-   实测当前这批 DLL 会被当场拦下并列出全部 15 个不合格项。
-   同时校验清单外 DLL、清单缺件、UCRT 系列是否齐全。
-3. **Win7 变体关 UPX**：`build/toolsn.spec` 引入 `IS_WIN7`（`TOOLSN_WIN7=1`），
-   `EXE` 与 `COLLECT` 的 `upx` 改为受控的 `UPX_ON`，Win7 包不再压缩。
+1. **换掉 Win11 版 UCRT**：从微软官方补丁包 KB3118401
+   （`Windows6.1-KB3118401-x86.msu`，Update Catalog updateId
+   `a4158c36-6ba1-4166-897a-b45095ae550f`）提取 Win7 版 UCRT 替换。
+   14 个 DLL 全部通过 Authenticode 校验（签名者 `Microsoft Windows`，状态 `Valid`）。
+2. **清单入库**：`build/win7-shims/MANIFEST.json` 记录每个 DLL 的名字、所属家族、
+   大小、SHA256、FileVersion 与是否合格。`.gitignore` 放行该清单，DLL 本体仍不入库。
+3. **打包时按家族逐个校验版本**：`install/package_portable.py` 的
+   `check_win7_shims()` 读 PE 版本资源，不合格的直接中止打包。
+4. **Win7 变体关 UPX**：`build/toolsn.spec` 引入 `IS_WIN7`（`TOOLSN_WIN7=1`），
+   `EXE` 与 `COLLECT` 的 `upx` 改为受控的 `UPX_ON`。实测产物无 `UPX!` 标记。
+5. **移除无用垫片**：`api-ms-win-core-path-l1-1-0.dll`（读不到版本资源）。
+   扫描 `dist-win7` 全部 57 个 PE 与 shims 内部，均无任何文件导入它，确认无用。
+
+#### 门禁踩过的坑：两个家族的版本号规则不同
+
+早先的门禁一律要求 `6.1.*`，**这是错的**。UCRT 是「Windows 10 通用 CRT」向后移植到
+Win7 的组件，版本号独立于操作系统，永远是 `10.0.x`：
+
+| 家族 | 匹配 | 合格前缀 | 来源 |
+| --- | --- | --- | --- |
+| `os` | `api-ms-win-core-*.dll` | `6.1.` | Win7 SP1 的 System32（实测 `6.1.7601.17514`） |
+| `ucrt` | `ucrtbase.dll`、`api-ms-win-crt-*.dll` | `10.0.10240.`、`10.0.10586.` | KB2999226 / KB3118401 补丁包 |
+
+按 `6.1.*` 一刀切的话，连正版 Win7 UCRT 都会被判不合格。门禁已改为
+`expected_prefixes(name)` 按家族返回各自的前缀。
+
+### Win7 包已产出（2026-12-25）
+
+`release/ToolsN-0.3.0-win7-portable.zip`，40.5 MB
+SHA256 `44ea292150b4d1f7855c0d30a6dbfec87fbdd636ad07b37f4e8a619d3e0ae114`
+
+- exe 为 x86（32 位），无 `UPX!` 标记，版本资源 `0.3.0`
+- 包内 39 个垫片：14 个 UCRT 全为 `10.0.10586.9`，25 个 OS 家族全为 `6.1.7601.17514`
+- 328 个条目，非 ASCII 路径 0，`.miora` / `.svg` 0
+- 暂存目录与解压后各跑一遍 `doctor` + `selftest`，均通过
 
 ### 仍需实机验证
 
-- [ ] 用 KB2999226 提取的 Win7 版 UCRT 替换掉这 14 个 DLL 后重新打包，
-      在 Win7 SP1 实机/虚拟机确认 BEX 消失。
-- [ ] 确认 `api-ms-win-core-path-l1-1-0.dll`（无版本资源）的来源；
-      该文件不在 Win7 SP1 的 System32 里，需确认是否必要。
+- [ ] **在 Win7 SP1 真机或虚拟机上运行**，确认 BEX 崩溃消失。
+      以上全部是静态核对与打包期校验，没有在 Win7 上实际跑过。
+- [ ] `Qt5Gui.dll` 依赖 `d3d11.dll` / `dxgi.dll`，Win7 上 Qt5 会回退软件渲染或
+      ANGLE/D3D9，这条只有真 Win7 能验。
 
 ## 2. [P1] 发布包中文文件名在 Win7 下乱码
 

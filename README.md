@@ -50,11 +50,11 @@
 | 平台 | 解释器与 Qt 绑定 | 验证状态 |
 | --- | --- | --- |
 | Windows 10 / 11 64 位 | Python 3.11 / 3.12 + PySide6 | 本机已验证：PySide6 6.12.1 + Python 3.12.14 跑通全部测试；v0.3.0 绿色包已构建，解压后复跑 `doctor` / `selftest` 通过 |
-| Windows 7 SP1 32 位 | Python 3.8.10 + PyQt5 5.15.4 | 本机已验证：PyQt5 5.15.4（Qt 5.15.2）+ Python 3.8.10 跑通全部测试；**Win7 包当前打不出来**——`build/win7-shims` 里有 14 个 Win11 版 UCRT DLL，打包脚本会当场拦下（详见 [docs/win7-legacy-issues.md](docs/win7-legacy-issues.md)）；**未在 Win7 真机运行验证** |
+| Windows 7 SP1 32 位 | Python 3.8.10 + PyQt5 5.15.4 | 本机已验证：PyQt5 5.15.4（Qt 5.15.2）+ Python 3.8.10 跑通全部测试；v0.3.0 Win7 绿色包已构建（x86、无 UPX、垫片版本逐个校验），解压后复跑 `doctor` / `selftest` 通过；**未在 Win7 真机运行验证** |
 | 银河麒麟 V10 / UOS / Ubuntu 20.04+ | Python 3.8+ + PyQt5 或 PySide6 | `build-linux.yml` 工作流已配置（Ubuntu 20.04 容器构建 + xvfb 冒烟 + doctor 校验）；**该工作流尚未在真实 GitHub runner 上跑通，麒麟实机未验证** |
 | macOS 10.14+（Intel & Apple Silicon） | Python 3.8+ + PySide6 | `build-macos.yml` 工作流已配置（构建 .app + 冒烟 + doctor + DMG）；**该工作流尚未在真实 GitHub runner 上跑通，未在实机深度验证** |
 
-> 关于 Win7：v0.3.0 定位到 BEX 崩溃的根因是 `build/win7-shims` 混入了 Win11 22H2 版 UCRT（`ucrtbase.dll` 与全部 `api-ms-win-crt-*.dll`，版本 `10.0.22621.3593`），Win7 SP1 加载不了。40 个 DLL 里只有 25 个是 Win7 SP1 版（`6.1.7601.17514`），另有 1 个读不到版本资源。**换掉那 14 个之前，Win7 包的打包会被脚本主动中止**，这是有意的——宁可打不出包，也不发一个在 Win7 上必崩的包。`Qt5Gui.dll` 依赖 `d3d11.dll` / `dxgi.dll` 这类运行时行为只有真 Win7 能验，目前搁置。
+> 关于 Win7：v0.3.0 定位到 BEX 崩溃的根因是 `build/win7-shims` 混入了 Win11 22H2 版 UCRT（`10.0.22621.3593`），Win7 SP1 加载不了。现已换成 KB3118401 的 Win7 版（`10.0.10586.9`），打包脚本按家族逐个校验 DLL 版本，不合格直接中止。**但静态核对与打包期校验证明不了运行时行为——是否还崩，只有真 Win7 能验。** 详见 [docs/win7-legacy-issues.md](docs/win7-legacy-issues.md)。
 
 三条硬约束贯穿全仓库（见 [AGENTS.md](AGENTS.md)）：
 

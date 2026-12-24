@@ -298,9 +298,13 @@ def prop_store_public_api_matches_callers():
 def prop_win7_shims_version_guard():
     """回归(2026-12-25)：Win7 兼容 DLL 必须逐个校验版本，错版本不得入包。
 
-    实测 build/win7-shims 的 40 个 DLL 里有 14 个是 Win11 22H2 版 ucrtbase
-    （10.0.22621.3593），Win7 SP1 根本跑不了——这正是 BEX 崩溃的根因。
-    这里锁死三件事：清单入库、打包脚本有版本校验、spec 的 Win7 变体关 UPX。
+    实测 build/win7-shims 曾有 14 个 Win11 22H2 版 ucrtbase（10.0.22621.3593），
+    Win7 SP1 根本跑不了——这正是 BEX 崩溃的根因。
+
+    另一处踩过的坑：早先的门禁一律要求 6.1.*，但 UCRT 是 Windows 10 通用 CRT
+    向后移植到 Win7 的组件，版本号独立于操作系统，正版 Win7 UCRT 就是
+    10.0.10240.*（KB2999226）/ 10.0.10586.*（KB3118401）。
+    所以这里锁死「两个家族各有一套前缀」，而不是一个前缀卡所有文件。
     """
     import json
 
@@ -312,7 +316,16 @@ def prop_win7_shims_version_guard():
     for row in rows:
         assert row.get("name") and row.get("sha256"), row
         assert "win7_ok" in row, row
-    assert data.get("合格版本前缀") == ["6.1."], data.get("合格版本前缀")
+        assert row.get("family") in ("os", "ucrt"), row
+
+    rules = data.get("家族与版本规则") or {}
+    assert rules.get("os", {}).get("合格前缀") == ["6.1."], rules.get("os")
+    assert rules.get("ucrt", {}).get("合格前缀") == ["10.0.10240.", "10.0.10586."], \
+        rules.get("ucrt")
+
+    # 清单里的每个 DLL 都必须真的合格（不许带着不合格项蒙混过关）
+    bad = [r["name"] for r in rows if not r["win7_ok"]]
+    assert not bad, "清单里有版本不合格的 DLL：%s" % bad
 
     # DLL 本体不入库（体积大、来源敏感），但清单必须能被 git 跟踪
     ignored = subprocess.run(
@@ -320,12 +333,30 @@ def prop_win7_shims_version_guard():
         cwd=str(REPO), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     assert ignored.returncode != 0, "MANIFEST.json 不应被 .gitignore 忽略"
 
-    # 打包脚本必须真的做版本校验，而不是「目录存在就拷进去」
-    packer = (REPO / "install" / "package_portable.py").read_text(encoding="utf-8")
+    # 打包脚本必须真的做版本校验，且按家族分别卡前缀
+    packer_path = REPO / "install" / "package_portable.py"
+    packer = packer_path.read_text(encoding="utf-8")
     assert "def check_win7_shims" in packer, "缺少 Win7 DLL 版本校验函数"
     assert "read_dll_version" in packer, "缺少 PE 版本资源读取"
-    assert "WIN7_VERSION_PREFIX" in packer, "缺少 Win7 版本号前缀常量"
+    assert "def expected_prefixes" in packer, "缺少按家族区分版本前缀的函数"
+    assert "expected_prefixes(name)" in packer, "check_win7_shims 未按家族卡前缀"
     assert "check_win7_shims(shims)" in packer, "stage() 未调用版本校验"
+
+    # 直接调函数验行为：UCRT 家族认 10.0.10240/10586，OS 家族认 6.1.
+    import importlib.util
+    spec_obj = importlib.util.spec_from_file_location("toolsn_packer", str(packer_path))
+    packer_mod = importlib.util.module_from_spec(spec_obj)
+    spec_obj.loader.exec_module(packer_mod)
+
+    ucrt_prefixes = packer_mod.expected_prefixes("ucrtbase.dll")
+    os_prefixes = packer_mod.expected_prefixes("api-ms-win-core-file-l1-2-0.dll")
+    assert tuple(ucrt_prefixes) == ("10.0.10240.", "10.0.10586."), ucrt_prefixes
+    assert tuple(os_prefixes) == ("6.1.",), os_prefixes
+    assert "10.0.22621.3593".startswith(tuple(ucrt_prefixes)) is False, \
+        "Win11 版 UCRT 必须被 UCRT 前缀拒绝"
+    assert "10.0.10586.9".startswith(tuple(ucrt_prefixes)) is True, \
+        "KB3118401 的 Win7 版 UCRT 必须被接受"
+    assert "6.1.7601.17514".startswith(tuple(os_prefixes)) is True
 
     # Win7 变体必须关 UPX
     spec = (REPO / "build" / "toolsn.spec").read_text(encoding="utf-8")

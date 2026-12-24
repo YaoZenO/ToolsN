@@ -34,15 +34,31 @@ STAGE_ROOT = ROOT / "_dist_stage"
 
 REQUIRED_LIBS = ("pypdf", "olefile", "xlrd")
 
-# Win7 SP1 的系统文件版本号是 6.1.x。UCRT 系列若是从 Win10/Win11 的 System32 拷来的
-# （10.0.x），在 Win7 SP1 上会以 BEX / 故障模块 xxx_unloaded 的形式崩溃。
-WIN7_VERSION_PREFIX = "6.1."
+# Win7 垫片里的 DLL 分两个家族，版本号规则完全不同——这是 2026-12-25 实测踩过的坑：
+#
+#   api-ms-win-core-*.dll  取自 Win7 SP1 的 System32，版本号跟操作系统走，是 6.1.x。
+#   UCRT 系列（ucrtbase.dll + api-ms-win-crt-*.dll）
+#       是「Windows 10 通用 CRT」向后移植到 Win7 的组件，版本号独立于操作系统，
+#       永远是 10.0.x —— KB2999226 是 10.0.10240.16390，KB3118401 是 10.0.10586.9。
+#       早先这里一律要求 6.1.*，结果连正版 Win7 UCRT 都会被判不合格。
+#
+# 所以不能用一个前缀卡所有文件：Win10/Win11 的 UCRT（10.0.14393 / 10.0.19041 /
+# 10.0.22621 等）依赖 Win8+ 才有的 API，在 Win7 SP1 上加载即触发 DEP，
+# 表现是 BEX 与「故障模块 xxx_unloaded」。
+WIN7_OS_PREFIXES = ("6.1.",)
 
-# UCRT 系列必须来自 KB2999226 补丁包，不能来自 Win10/Win11 系统目录
+# Win7 上可用的 UCRT 版本：KB2999226（10.0.10240.*）与 KB3118401（10.0.10586.*）
+WIN7_UCRT_PREFIXES = ("10.0.10240.", "10.0.10586.")
+
 UCRT_NAMES = frozenset(
     ["ucrtbase.dll"] + ["api-ms-win-crt-%s-l1-1-0.dll" % n for n in (
         "conio", "convert", "environment", "filesystem", "heap", "locale", "math",
         "process", "runtime", "stdio", "string", "time", "utility")])
+
+
+def expected_prefixes(name):
+    """该 DLL 允许的 FileVersion 前缀：UCRT 家族走 10.0.10240/10586，其余走 6.1.*。"""
+    return WIN7_UCRT_PREFIXES if name in UCRT_NAMES else WIN7_OS_PREFIXES
 
 
 def _default_version():
@@ -181,6 +197,9 @@ def check_win7_shims(shims):
     2026-12-25 实测：build/win7-shims 的 40 个 DLL 里有 14 个是 Win11 22H2 版
     ucrtbase（10.0.22621.3593），Win7 SP1 根本跑不了——这正是 BEX 崩溃的根因。
     只靠「目录存在就拷进去」拦不住这种错，所以这里按版本逐个验。
+
+    注意两个家族的版本号规则不同（见上方常量说明）：
+    api-ms-win-core-* 必须是 6.1.*，UCRT 系列必须是 10.0.10240.* / 10.0.10586.*。
     """
     manifest_path = shims / "MANIFEST.json"
     if not manifest_path.is_file():
@@ -205,8 +224,11 @@ def check_win7_shims(shims):
         if name not in expected:
             unknown.append("%s（清单里没有）" % name)
             continue
-        if not version.startswith(WIN7_VERSION_PREFIX):
-            bad.append("%s 版本 %s" % (name, version or "（读不到版本资源）"))
+        prefixes = expected_prefixes(name)
+        if not version or not version.startswith(prefixes):
+            bad.append("%s 版本 %s（应为 %s）"
+                       % (name, version or "（读不到版本资源）",
+                          " 或 ".join(p + "*" for p in prefixes)))
     for name in expected:
         if not (shims / name).is_file():
             missing.append(name)
@@ -216,16 +238,18 @@ def check_win7_shims(shims):
     if missing:
         fail("清单要求的 DLL 缺失：\n    " + "\n    ".join(missing))
     if bad:
-        fail("以下 DLL 不是 Win7 SP1 版（应为 %s*），拒绝入包：\n    %s\n"
-             "  UCRT 系列请从 KB2999226 补丁包提取，不要从 Win10/Win11 的 System32 拷贝。"
-             % (WIN7_VERSION_PREFIX, "\n    ".join(bad)))
+        fail("以下 DLL 版本不是 Win7 可用的，拒绝入包：\n    %s\n"
+             "  api-ms-win-core-* 请取自 Win7 SP1 的 System32（6.1.*）；\n"
+             "  UCRT 系列请从 KB2999226（10.0.10240.*）或 KB3118401（10.0.10586.*）"
+             "补丁包提取，不要从 Win10/Win11 的 System32 拷贝。"
+             % "\n    ".join(bad))
 
     crt_missing = sorted(UCRT_NAMES - set(expected))
     if crt_missing:
         fail("清单缺少 UCRT 系列 DLL，Win7 上会报缺 api-ms-win-crt-*.dll：\n    "
              + "\n    ".join(crt_missing))
 
-    print("  [通过] Win7 兼容运行库校验：%d 个 DLL 全部为 Win7 SP1 版" % len(dlls))
+    print("  [通过] Win7 兼容运行库校验：%d 个 DLL 版本全部合格" % len(dlls))
     return dlls
 
 
